@@ -44,7 +44,8 @@ export interface DrillResult {
   grade: Grade;
   stored: 'attempt' | 'count';
   attemptId: string | null;
-  reviewedAttemptId: string | null;
+  /** Departures for this hand that a supported retry moved to the archive. */
+  reviewedAttemptIds: string[];
 }
 
 export interface DrillCount {

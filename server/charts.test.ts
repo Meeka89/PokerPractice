@@ -33,19 +33,20 @@ describe('charts and drills in the store', () => {
       store.recordDrillResult(source, 'other-departure');
       const retry = drill({ dealMode: 'retry', retryOf: 'departure' });
       expect(store.recordDrillResult({ ...retry, action: fold }, 'missed-retry')).toMatchObject({
-        stored: 'attempt', reviewedAttemptId: null,
+        stored: 'attempt', reviewedAttemptIds: [],
       });
       expect(store.getAttempt('departure')?.archivedAt).toBeNull();
       expect(() => store.recordDrillResult({ ...retry, cards: ['As', 'Kd'] }, 'wrong-cards')).toThrow('saved departure');
       expect(store.drillCounts()).toHaveLength(0);
       expect(store.recordDrillResult(retry, 'supported-retry')).toMatchObject({
-        stored: 'count', reviewedAttemptId: 'departure',
+        stored: 'count', reviewedAttemptIds: ['departure', 'missed-retry'],
       });
       expect(store.getAttempt('departure')?.archivedAt).toEqual(expect.any(String));
+      expect(store.getAttempt('missed-retry')?.archivedAt).toEqual(expect.any(String));
       expect(store.getAttempt('other-departure')?.archivedAt).toBeNull();
       expect(store.drillProgress()).toMatchObject([{ supported: 1, actionDepartures: 3, sizingDepartures: 0 }]);
       expect(store.recordDrillResult(retry, 'already-reviewed')).toMatchObject({
-        stored: 'count', reviewedAttemptId: null,
+        stored: 'count', reviewedAttemptIds: [],
       });
     } finally {
       store.close();
@@ -103,7 +104,7 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(5);
+    expect(store.schemaVersion()).toBe(6);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
     expect(charts.length).toBeGreaterThanOrEqual(15);
@@ -229,7 +230,7 @@ describe('chart and drill API', () => {
         id: res.attemptId, archivedAt: null,
       });
       expect(await (await call('POST', '/drills', drill({ retryOf: res.attemptId, dealMode: 'retry' }))).json())
-        .toMatchObject({ stored: 'count', reviewedAttemptId: res.attemptId });
+        .toMatchObject({ stored: 'count', reviewedAttemptIds: [res.attemptId] });
       expect(await (await call('GET', attemptPath)).json()).toMatchObject({ archivedAt: expect.any(String) });
     } finally {
       await new Promise<void>((done) => app.close(() => done()));

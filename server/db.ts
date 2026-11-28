@@ -122,6 +122,8 @@ const MIGRATIONS: Migration[] = [
   },
   // 5: archive reviewed departures separately from their original grades.
   'ALTER TABLE drill_attempts ADD COLUMN archived_at TEXT',
+  // 6: retry chains are walked by retry_of when a hand is answered correctly.
+  'CREATE INDEX IF NOT EXISTS drill_attempts_retry_of ON drill_attempts (retry_of)',
 ];
 
 interface StoredAttempt {
@@ -340,16 +342,13 @@ export class Store {
     const now = new Date().toISOString();
     if (grade.supported) {
       const key = optionKey(input.action.kind, input.action.to);
-      let reviewedAttemptId: string | null = null;
+      let reviewedAttemptIds: string[] = [];
       this.transaction(() => {
         this.db.prepare(`INSERT INTO drill_counts (chart_id, chart_revision, hand_class, action_key, count, last_at) VALUES (?,?,?,?,1,?)
           ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
-        if (source) {
-          const archived = this.db.prepare('UPDATE drill_attempts SET archived_at = ? WHERE id = ? AND archived_at IS NULL').run(now, source.id);
-          if (Number(archived.changes) > 0) reviewedAttemptId = source.id;
-        }
+        if (source) reviewedAttemptIds = this.archiveRetryChain(source.id, now);
       });
-      return { grade, stored: 'count', attemptId: null, reviewedAttemptId };
+      return { grade, stored: 'count', attemptId: null, reviewedAttemptIds };
     }
     const attempt: Omit<DrillAttempt, 'archivedAt'> = {
       id, createdAt: now, chartId: input.chartId, chartRevision: input.chartRevision, chartName: rev.chart.name, spot: rev.chart.spot,
@@ -357,7 +356,33 @@ export class Store {
     };
     this.db.prepare('INSERT INTO drill_attempts (id, chart_id, chart_revision, created_at, retry_of, data) VALUES (?,?,?,?,?,?)')
       .run(id, input.chartId, input.chartRevision, now, input.retryOf, JSON.stringify(attempt));
-    return { grade, stored: 'attempt', attemptId: id, reviewedAttemptId: null };
+    return { grade, stored: 'attempt', attemptId: id, reviewedAttemptIds: [] };
+  }
+
+  /**
+   * A supported answer resolves the hand, so archive every pending departure
+   * for it: the original and any missed retries linked to it, in either
+   * direction. Returns the ids that were archived by this call.
+   */
+  private archiveRetryChain(attemptId: string, now: string): string[] {
+    const rows = this.db.prepare(`
+      WITH RECURSIVE
+        up(id, retry_of, depth) AS (
+          SELECT id, retry_of, 0 FROM drill_attempts WHERE id = ?
+          UNION ALL
+          SELECT a.id, a.retry_of, up.depth + 1 FROM drill_attempts AS a JOIN up ON a.id = up.retry_of WHERE up.depth < 100
+        ),
+        root(id) AS (SELECT id FROM up ORDER BY depth DESC LIMIT 1),
+        chain(id, depth) AS (
+          SELECT id, 0 FROM root
+          UNION ALL
+          SELECT a.id, chain.depth + 1 FROM drill_attempts AS a JOIN chain ON a.retry_of = chain.id WHERE chain.depth < 100
+        )
+      UPDATE drill_attempts SET archived_at = ?
+      WHERE archived_at IS NULL AND id IN (SELECT id FROM chain)
+      RETURNING id
+    `).all(attemptId, now) as { id: string }[];
+    return rows.map((r) => r.id).sort();
   }
 
   listAttempts(): DrillAttempt[] {

@@ -56,7 +56,7 @@ export function DrillHistory() {
     byChart.set(row.chartId, addCounts(byChart.get(row.chartId) ?? zeroCounts, row));
   }
   const unreviewed = attempts.filter((a) => !a.archivedAt);
-  const departurePool = reviewableDepartures(unreviewed, randomCharts);
+  const departurePool = reviewableDepartures(attempts, randomCharts);
   const visibleAttempts = (showArchive ? attempts.filter((a) => a.archivedAt) : unreviewed).filter((a) =>
     (!selected || (a.chartId === selected.chartId && a.chartRevision === selected.chartRevision)) &&
     (departureType === 'all' || a.grade.departure === departureType));

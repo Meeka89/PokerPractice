@@ -9,7 +9,7 @@ import { replayHand } from '../engine/replay.ts';
 import type { Card } from '../engine/types.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
-import { playableDrillCharts, randomDeparturePath, reviewableDepartures } from './departureReview.ts';
+import { nextReviewCandidates, randomDeparturePath } from './departureReview.ts';
 import { ProvenanceBadge } from './ChartsPage.tsx';
 import { Table } from './components/Table.tsx';
 import { optionStyles } from './components/RangeGrid.tsx';
@@ -28,7 +28,7 @@ interface Outcome {
   grade: Grade;
   stored: 'saving' | 'attempt' | 'count' | 'failed';
   attemptId: string | null;
-  reviewedAttemptId: string | null;
+  reviewedAttemptIds: string[];
   error?: string;
 }
 
@@ -104,7 +104,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
     const problem = drillActionProblem(deal.table, action);
     if (problem) return setRaiseError(problem);
     const grade = gradeAction(rev.chart, deal.table.handClass, action);
-    const pending: Outcome = { deal, grade, stored: 'saving', attemptId: null, reviewedAttemptId: null };
+    const pending: Outcome = { deal, grade, stored: 'saving', attemptId: null, reviewedAttemptIds: [] };
     // A fold the chart supports is instant: deal the next hand right away.
     const instant = action.kind === 'fold' && grade.supported && deal.mode !== 'retry';
     if (instant) dealNew(rev, deal.mode);
@@ -114,7 +114,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
       const res = await api.recordDrill({
         chartId: rev.chart.id, chartRevision: rev.revision, cards: deal.cards, action, seed: deal.seed, dealMode: deal.mode, retryOf: deal.retryOf,
       });
-      final = { ...pending, grade: res.grade, stored: res.stored, attemptId: res.attemptId, reviewedAttemptId: res.reviewedAttemptId };
+      final = { ...pending, grade: res.grade, stored: res.stored, attemptId: res.attemptId, reviewedAttemptIds: res.reviewedAttemptIds };
     } catch (e) {
       final = { ...pending, stored: 'failed', error: e instanceof Error ? e.message : String(e) };
     }
@@ -142,8 +142,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
     setReviewError(null);
     try {
       const [attempts, charts] = await Promise.all([api.listAttempts(), api.listCharts()]);
-      const pending = reviewableDepartures(attempts, playableDrillCharts(charts));
-      const next = pending.filter((attempt) => attempt.id !== sourceAttempt?.id);
+      const next = nextReviewCandidates(attempts, charts, [sourceAttempt?.id, deal.retryOf, outcome?.attemptId]);
       if (location.hash === reviewRoute) navigate(randomDeparturePath(next) ?? '/drills');
     } catch (e) {
       setReviewError(e instanceof Error ? e.message : String(e));
@@ -332,7 +331,9 @@ function Feedback({ outcome, rev, styles, nextLabel, loadingNext, onNext, onRetr
       <p className="muted small">
         Source: {rev.chart.provenance.note}{' '}
         {saveMessage}
-        {outcome.reviewedAttemptId && ' The original departure was marked reviewed and moved to the archive.'}
+        {outcome.reviewedAttemptIds.length > 0 && (outcome.reviewedAttemptIds.length === 1
+          ? ' The departure for this hand was marked reviewed and moved to the archive.'
+          : ` ${outcome.reviewedAttemptIds.length} departures for this hand were marked reviewed and moved to the archive.`)}
       </p>
       <div className="row">
         <button type="button" className="primary" disabled={busy} onClick={onNext}><kbd>Enter</kbd> {loadingNext ? 'Loading…' : nextLabel}</button>
