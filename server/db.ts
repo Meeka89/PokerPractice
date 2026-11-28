@@ -16,7 +16,7 @@ import { gradeAction, makeOption, optionKey, type Chart, type ChartRevision } fr
 import { preflopDecisions, type PreflopDecision } from '../src/engine/decisions.ts';
 import { buildDrillHand, drillActionProblem } from '../src/engine/drill.ts';
 import { starterCharts } from '../src/engine/starterCharts.ts';
-import type { DrillAttempt, DrillCount, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
+import type { DrillAttempt, DrillCount, DrillProgress, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
 
 export class ConflictError extends Error {}
 export class NotFoundError extends Error {}
@@ -120,7 +120,20 @@ const MIGRATIONS: Migration[] = [
     db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
       .run(id, revision, chart.updatedAt, 'Adjusted the all-in size for the big-blind ante', data);
   },
+  // 5: archive reviewed departures separately from their original grades.
+  'ALTER TABLE drill_attempts ADD COLUMN archived_at TEXT',
+  // 6: retry chains are walked by retry_of when a hand is answered correctly.
+  'CREATE INDEX IF NOT EXISTS drill_attempts_retry_of ON drill_attempts (retry_of)',
 ];
+
+interface StoredAttempt {
+  data: string;
+  archived_at: string | null;
+}
+
+function readAttempt(row: StoredAttempt): DrillAttempt {
+  return { ...JSON.parse(row.data), archivedAt: row.archived_at };
+}
 
 export interface HandSummary {
   id: string;
@@ -311,6 +324,11 @@ export class Store {
   recordDrillResult(input: DrillResultInput, id: string): DrillResult {
     const rev = this.getChart(input.chartId, input.chartRevision);
     if (!rev) throw new NotFoundError(`Chart ${input.chartId} revision ${input.chartRevision} not found`);
+    const source = input.retryOf === null ? null : this.getAttempt(input.retryOf);
+    if (input.retryOf !== null && (input.dealMode !== 'retry' || !source || source.chartId !== input.chartId ||
+        !source.cards.every((card) => input.cards.includes(card)))) {
+      throw new InvalidDrillError('A linked retry must use the saved departure’s chart and cards');
+    }
     let table;
     try {
       table = buildDrillHand(rev.chart.spot, input.cards);
@@ -324,32 +342,111 @@ export class Store {
     const now = new Date().toISOString();
     if (grade.supported) {
       const key = optionKey(input.action.kind, input.action.to);
-      this.db.prepare(`INSERT INTO drill_counts (chart_id, chart_revision, hand_class, action_key, count, last_at) VALUES (?,?,?,?,1,?)
-        ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
-      return { grade, stored: 'count', attemptId: null };
+      let reviewedAttemptIds: string[] = [];
+      this.transaction(() => {
+        this.db.prepare(`INSERT INTO drill_counts (chart_id, chart_revision, hand_class, action_key, count, last_at) VALUES (?,?,?,?,1,?)
+          ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
+        if (source) reviewedAttemptIds = this.archiveRetryChain(source.id, now);
+      });
+      return { grade, stored: 'count', attemptId: null, reviewedAttemptIds };
     }
-    const attempt: DrillAttempt = {
+    const attempt: Omit<DrillAttempt, 'archivedAt'> = {
       id, createdAt: now, chartId: input.chartId, chartRevision: input.chartRevision, chartName: rev.chart.name, spot: rev.chart.spot,
       provenance: rev.chart.provenance, cards: input.cards, handClass, action: input.action, grade, seed: input.seed, dealMode: input.dealMode, retryOf: input.retryOf,
     };
     this.db.prepare('INSERT INTO drill_attempts (id, chart_id, chart_revision, created_at, retry_of, data) VALUES (?,?,?,?,?,?)')
       .run(id, input.chartId, input.chartRevision, now, input.retryOf, JSON.stringify(attempt));
-    return { grade, stored: 'attempt', attemptId: id };
+    return { grade, stored: 'attempt', attemptId: id, reviewedAttemptIds: [] };
+  }
+
+  /**
+   * A supported answer resolves the hand, so archive every pending departure
+   * for it: the original and any missed retries linked to it, in either
+   * direction. Returns the ids that were archived by this call.
+   */
+  private archiveRetryChain(attemptId: string, now: string): string[] {
+    const rows = this.db.prepare(`
+      WITH RECURSIVE
+        up(id, retry_of, depth) AS (
+          SELECT id, retry_of, 0 FROM drill_attempts WHERE id = ?
+          UNION ALL
+          SELECT a.id, a.retry_of, up.depth + 1 FROM drill_attempts AS a JOIN up ON a.id = up.retry_of WHERE up.depth < 100
+        ),
+        root(id) AS (SELECT id FROM up ORDER BY depth DESC LIMIT 1),
+        chain(id, depth) AS (
+          SELECT id, 0 FROM root
+          UNION ALL
+          SELECT a.id, chain.depth + 1 FROM drill_attempts AS a JOIN chain ON a.retry_of = chain.id WHERE chain.depth < 100
+        )
+      UPDATE drill_attempts SET archived_at = ?
+      WHERE archived_at IS NULL AND id IN (SELECT id FROM chain)
+      RETURNING id
+    `).all(attemptId, now) as { id: string }[];
+    return rows.map((r) => r.id).sort();
   }
 
   listAttempts(): DrillAttempt[] {
-    return (this.db.prepare('SELECT data FROM drill_attempts ORDER BY created_at DESC').all() as { data: string }[]).map((r) => JSON.parse(r.data));
+    return (this.db.prepare('SELECT data, archived_at FROM drill_attempts ORDER BY created_at DESC').all() as unknown as StoredAttempt[])
+      .map(readAttempt);
   }
 
   getAttempt(id: string): DrillAttempt | null {
-    const row = this.db.prepare('SELECT data FROM drill_attempts WHERE id = ?').get(id) as { data: string } | undefined;
-    return row ? JSON.parse(row.data) : null;
+    const row = this.db.prepare('SELECT data, archived_at FROM drill_attempts WHERE id = ?').get(id) as StoredAttempt | undefined;
+    return row ? readAttempt(row) : null;
+  }
+
+  setAttemptArchived(id: string, archived: boolean): DrillAttempt | null {
+    const row = this.db.prepare(`
+      UPDATE drill_attempts
+      SET archived_at = CASE WHEN ? THEN COALESCE(archived_at, ?) ELSE NULL END
+      WHERE id = ?
+      RETURNING data, archived_at
+    `).get(archived ? 1 : 0, new Date().toISOString(), id) as StoredAttempt | undefined;
+    return row ? readAttempt(row) : null;
   }
 
   drillCounts(): DrillCount[] {
     return (this.db.prepare('SELECT * FROM drill_counts ORDER BY last_at DESC').all() as {
       chart_id: string; chart_revision: number; hand_class: string; action_key: string; count: number; last_at: string;
     }[]).map((r) => ({ chartId: r.chart_id, chartRevision: r.chart_revision, handClass: r.hand_class, actionKey: r.action_key, count: r.count, lastAt: r.last_at }));
+  }
+
+  /** Combines counted actions and saved departures against each original chart revision. */
+  drillProgress(): DrillProgress[] {
+    const rows = this.db.prepare(`
+      WITH results AS (
+        SELECT chart_id, chart_revision, SUM(count) AS supported, 0 AS action_departures, 0 AS sizing_departures
+        FROM drill_counts
+        GROUP BY chart_id, chart_revision
+        UNION ALL
+        SELECT chart_id, chart_revision, 0,
+          COUNT(*) FILTER (WHERE json_extract(data, '$.grade.departure') = 'action'),
+          COUNT(*) FILTER (WHERE json_extract(data, '$.grade.departure') = 'sizing')
+        FROM drill_attempts
+        GROUP BY chart_id, chart_revision
+      ), totals AS (
+        SELECT chart_id, chart_revision, SUM(supported) AS supported,
+          SUM(action_departures) AS action_departures, SUM(sizing_departures) AS sizing_departures
+        FROM results
+        GROUP BY chart_id, chart_revision
+      )
+      SELECT totals.*, json_extract(revision.data, '$.name') AS chart_name, json_extract(revision.data, '$.spot') AS spot
+      FROM totals
+      JOIN chart_revisions AS revision ON revision.chart_id = totals.chart_id AND revision.revision = totals.chart_revision
+      ORDER BY chart_name COLLATE NOCASE, totals.chart_id, totals.chart_revision DESC
+    `).all() as {
+      chart_id: string; chart_revision: number; chart_name: string; spot: string;
+      supported: number; action_departures: number; sizing_departures: number;
+    }[];
+    return rows.map((row) => ({
+      chartId: row.chart_id,
+      chartRevision: row.chart_revision,
+      chartName: row.chart_name,
+      spot: JSON.parse(row.spot) as DrillProgress['spot'],
+      supported: row.supported,
+      actionDepartures: row.action_departures,
+      sizingDepartures: row.sizing_departures,
+    }));
   }
 
   /** The hero's preflop decisions from every hand in the library. */

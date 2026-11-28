@@ -1,6 +1,6 @@
 import type { HandRecord, Preset } from '../engine/types.ts';
 import type { Chart, ChartRevision } from '../engine/charts.ts';
-import type { DrillAttempt, DrillCount, DrillResult, DrillResultInput } from '../engine/attempts.ts';
+import type { DrillAttempt, DrillProgress, DrillResult, DrillResultInput } from '../engine/attempts.ts';
 import type { PreflopDecision } from '../engine/decisions.ts';
 
 export interface HandSummary {
@@ -49,6 +49,8 @@ export const api = {
   recordDrill: (input: DrillResultInput) => request<DrillResult>('POST', '/api/drills', input),
   listAttempts: () => request<DrillAttempt[]>('GET', '/api/drills/attempts'),
   getAttempt: (id: string) => request<DrillAttempt>('GET', `/api/drills/attempts/${encodeURIComponent(id)}`),
-  drillCounts: () => request<DrillCount[]>('GET', '/api/drills/counts'),
+  setAttemptArchived: (id: string, archived: boolean) =>
+    request<DrillAttempt>('PATCH', `/api/drills/attempts/${encodeURIComponent(id)}`, { archived }),
+  drillProgress: () => request<DrillProgress[]>('GET', '/api/drills/progress'),
   listDecisions: () => request<PreflopDecision[]>('GET', '/api/decisions'),
 };

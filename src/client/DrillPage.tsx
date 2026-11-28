@@ -9,6 +9,7 @@ import { replayHand } from '../engine/replay.ts';
 import type { Card } from '../engine/types.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
+import { nextReviewCandidates, randomDeparturePath } from './departureReview.ts';
 import { ProvenanceBadge } from './ChartsPage.tsx';
 import { Table } from './components/Table.tsx';
 import { optionStyles } from './components/RangeGrid.tsx';
@@ -27,6 +28,7 @@ interface Outcome {
   grade: Grade;
   stored: 'saving' | 'attempt' | 'count' | 'failed';
   attemptId: string | null;
+  reviewedAttemptIds: string[];
   error?: string;
 }
 
@@ -36,6 +38,7 @@ function hashParams(): URLSearchParams {
 
 export function DrillPage({ chartId }: { chartId: string }) {
   const params = useMemo(hashParams, [chartId]);
+  const randomReview = params.get('review') === 'random';
   const [rev, setRev] = useState<ChartRevision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<DealMode>(() => {
@@ -49,6 +52,8 @@ export function DrillPage({ chartId }: { chartId: string }) {
   const [raiseText, setRaiseText] = useState('');
   const [raiseError, setRaiseError] = useState<string | null>(null);
   const [sourceAttempt, setSourceAttempt] = useState<DrillAttempt | null>(null);
+  const [loadingReview, setLoadingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const raiseRef = useRef<HTMLInputElement>(null);
 
   const pool = useCallback((r: ChartRevision, m: DealMode): HandClass[] | null => {
@@ -77,6 +82,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
         if (attemptId) {
           const a = await api.getAttempt(attemptId);
           if (cancelled) return;
+          if (a.chartId !== chartId) throw new Error('The saved departure belongs to another chart');
           setSourceAttempt(a);
           setDeal({ seed: a.seed, cards: a.cards, table: buildDrillHand(r.chart.spot, a.cards), mode: 'retry', retryOf: a.id });
         } else {
@@ -98,7 +104,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
     const problem = drillActionProblem(deal.table, action);
     if (problem) return setRaiseError(problem);
     const grade = gradeAction(rev.chart, deal.table.handClass, action);
-    const pending: Outcome = { deal, grade, stored: 'saving', attemptId: null };
+    const pending: Outcome = { deal, grade, stored: 'saving', attemptId: null, reviewedAttemptIds: [] };
     // A fold the chart supports is instant: deal the next hand right away.
     const instant = action.kind === 'fold' && grade.supported && deal.mode !== 'retry';
     if (instant) dealNew(rev, deal.mode);
@@ -108,7 +114,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
       const res = await api.recordDrill({
         chartId: rev.chart.id, chartRevision: rev.revision, cards: deal.cards, action, seed: deal.seed, dealMode: deal.mode, retryOf: deal.retryOf,
       });
-      final = { ...pending, stored: res.stored, attemptId: res.attemptId };
+      final = { ...pending, grade: res.grade, stored: res.stored, attemptId: res.attemptId, reviewedAttemptIds: res.reviewedAttemptIds };
     } catch (e) {
       final = { ...pending, stored: 'failed', error: e instanceof Error ? e.message : String(e) };
     }
@@ -125,19 +131,44 @@ export function DrillPage({ chartId }: { chartId: string }) {
     act({ kind: 'raise', to: r.units });
   };
 
+  const nextHand = async () => {
+    if (!rev || !deal || loadingReview) return;
+    if (!randomReview) {
+      dealNew(rev, deal.mode === 'retry' ? mode : deal.mode);
+      return;
+    }
+    const reviewRoute = location.hash;
+    setLoadingReview(true);
+    setReviewError(null);
+    try {
+      const [attempts, charts] = await Promise.all([api.listAttempts(), api.listCharts()]);
+      const next = nextReviewCandidates(attempts, charts, [sourceAttempt?.id, deal.retryOf, outcome?.attemptId]);
+      if (location.hash === reviewRoute) navigate(randomDeparturePath(next) ?? '/drills');
+    } catch (e) {
+      setReviewError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingReview(false);
+    }
+  };
+
+  const retry = () => {
+    if (!deal || !outcome) return;
+    setDeal({ ...deal, mode: 'retry', retryOf: deal.retryOf ?? outcome.attemptId });
+    setOutcome(null);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey || !rev || !deal) return;
       const k = e.key.toLowerCase();
       if (outcome) {
-        if (outcome.stored === 'saving') return;
+        if (outcome.stored === 'saving' || loadingReview) return;
         if (k === 'enter' || k === 'n' || k === ' ') {
           e.preventDefault();
-          dealNew(rev, deal.mode === 'retry' ? mode : deal.mode);
+          void nextHand();
         } else if (k === 't') {
-          setDeal({ ...deal, mode: 'retry', retryOf: outcome.attemptId ?? deal.retryOf });
-          setOutcome(null);
+          retry();
         }
         return;
       }
@@ -176,14 +207,14 @@ export function DrillPage({ chartId }: { chartId: string }) {
         <button type="button" onClick={() => navigate('/drills')}>Drill history</button>
       </div>
       <p className="muted">{spotLabel(chart.spot)}</p>
-      <div className="row wrap" role="radiogroup" aria-label="Which hands to deal">
+      {!randomReview && <div className="row wrap" role="radiogroup" aria-label="Which hands to deal">
         <span className="muted">Deal:</span>
         <label className="inline"><input type="radio" checked={mode === 'all'} disabled={saving} onChange={() => changeMode('all')} /> Any hand (fully random)</label>
         <label className="inline"><input type="radio" checked={mode === 'mixed'} disabled={saving || !mixedCount} onChange={() => changeMode('mixed')} /> Mixed-strategy hands only ({mixedCount})</label>
         {selectedHands.length > 0 && (
           <label className="inline"><input type="radio" checked={mode === 'selected'} disabled={saving} onChange={() => changeMode('selected')} /> Selected hands ({selectedHands.join(', ')})</label>
         )}
-      </div>
+      </div>}
       {sourceAttempt && deal.mode === 'retry' && (
         <div className="alert decision">
           Retrying a saved attempt from {sourceAttempt.createdAt.slice(0, 10)} ({sourceAttempt.grade.chosenLabel} with {sourceAttempt.handClass},
@@ -247,8 +278,11 @@ export function DrillPage({ chartId }: { chartId: string }) {
                 </div>}
               </>
             ) : (
-              <Feedback outcome={outcome} rev={rev} styles={styles} onNext={() => dealNew(rev, deal.mode === 'retry' ? mode : deal.mode)}
-                onRetry={() => { setDeal({ ...deal, mode: 'retry', retryOf: outcome.attemptId ?? deal.retryOf }); setOutcome(null); }} />
+              <>
+                <Feedback outcome={outcome} rev={rev} styles={styles} nextLabel={randomReview ? 'Next random departure' : 'Next hand'}
+                  loadingNext={loadingReview} onNext={nextHand} onRetry={retry} />
+                {reviewError && <p role="alert" className="alert error">Could not load the review queue. {reviewError}</p>}
+              </>
             )}
           </section>
         </div>
@@ -257,8 +291,9 @@ export function DrillPage({ chartId }: { chartId: string }) {
   );
 }
 
-function Feedback({ outcome, rev, styles, onNext, onRetry }: {
-  outcome: Outcome; rev: ChartRevision; styles: ReturnType<typeof optionStyles>; onNext: () => void; onRetry: () => void;
+function Feedback({ outcome, rev, styles, nextLabel, loadingNext, onNext, onRetry }: {
+  outcome: Outcome; rev: ChartRevision; styles: ReturnType<typeof optionStyles>; nextLabel: string;
+  loadingNext: boolean; onNext: () => void; onRetry: () => void;
 }) {
   const g = outcome.grade;
   const saveMessage = {
@@ -267,6 +302,7 @@ function Feedback({ outcome, rev, styles, onNext, onRetry }: {
     count: 'Added to your practice counts.',
     failed: `Save failed. ${outcome.error}`,
   }[outcome.stored];
+  const busy = outcome.stored === 'saving' || loadingNext;
   return (
     <div className="feedback" role="status">
       <div className={`alert ${g.supported ? 'ok' : 'error'}`}>
@@ -295,10 +331,13 @@ function Feedback({ outcome, rev, styles, onNext, onRetry }: {
       <p className="muted small">
         Source: {rev.chart.provenance.note}{' '}
         {saveMessage}
+        {outcome.reviewedAttemptIds.length > 0 && (outcome.reviewedAttemptIds.length === 1
+          ? ' The departure for this hand was marked reviewed and moved to the archive.'
+          : ` ${outcome.reviewedAttemptIds.length} departures for this hand were marked reviewed and moved to the archive.`)}
       </p>
       <div className="row">
-        <button type="button" className="primary" disabled={outcome.stored === 'saving'} onClick={onNext}><kbd>Enter</kbd> Next hand</button>
-        <button type="button" disabled={outcome.stored === 'saving'} onClick={onRetry}><kbd>T</kbd> Retry this hand</button>
+        <button type="button" className="primary" disabled={busy} onClick={onNext}><kbd>Enter</kbd> {loadingNext ? 'Loading…' : nextLabel}</button>
+        <button type="button" disabled={busy} onClick={onRetry}><kbd>T</kbd> Retry this hand</button>
       </div>
     </div>
   );

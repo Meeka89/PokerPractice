@@ -24,6 +24,7 @@ export interface DrillResultInput {
 export interface DrillAttempt {
   id: string;
   createdAt: string;
+  archivedAt: string | null;
   chartId: string;
   chartRevision: number;
   chartName: string;
@@ -43,6 +44,8 @@ export interface DrillResult {
   grade: Grade;
   stored: 'attempt' | 'count';
   attemptId: string | null;
+  /** Departures for this hand that a supported retry moved to the archive. */
+  reviewedAttemptIds: string[];
 }
 
 export interface DrillCount {
@@ -52,4 +55,14 @@ export interface DrillCount {
   actionKey: string;
   count: number;
   lastAt: string;
+}
+
+export interface DrillProgress {
+  chartId: string;
+  chartRevision: number;
+  chartName: string;
+  spot: ChartSpot;
+  supported: number;
+  actionDepartures: number;
+  sizingDepartures: number;
 }

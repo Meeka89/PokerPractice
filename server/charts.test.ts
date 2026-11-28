@@ -24,6 +24,35 @@ const drill = (over: Partial<DrillResultInput> = {}): DrillResultInput => ({
 });
 
 describe('charts and drills in the store', () => {
+  it('archives only the linked departure after a chart-supported retry', () => {
+    const store = new Store(':memory:');
+    try {
+      const fold = { kind: 'fold' as const, to: null };
+      const source = drill({ action: fold });
+      store.recordDrillResult(source, 'departure');
+      store.recordDrillResult(source, 'other-departure');
+      const retry = drill({ dealMode: 'retry', retryOf: 'departure' });
+      expect(store.recordDrillResult({ ...retry, action: fold }, 'missed-retry')).toMatchObject({
+        stored: 'attempt', reviewedAttemptIds: [],
+      });
+      expect(store.getAttempt('departure')?.archivedAt).toBeNull();
+      expect(() => store.recordDrillResult({ ...retry, cards: ['As', 'Kd'] }, 'wrong-cards')).toThrow('saved departure');
+      expect(store.drillCounts()).toHaveLength(0);
+      expect(store.recordDrillResult(retry, 'supported-retry')).toMatchObject({
+        stored: 'count', reviewedAttemptIds: ['departure', 'missed-retry'],
+      });
+      expect(store.getAttempt('departure')?.archivedAt).toEqual(expect.any(String));
+      expect(store.getAttempt('missed-retry')?.archivedAt).toEqual(expect.any(String));
+      expect(store.getAttempt('other-departure')?.archivedAt).toBeNull();
+      expect(store.drillProgress()).toMatchObject([{ supported: 1, actionDepartures: 3, sizingDepartures: 0 }]);
+      expect(store.recordDrillResult(retry, 'already-reviewed')).toMatchObject({
+        stored: 'count', reviewedAttemptIds: [],
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   it('upgrades an existing tournament shove without rewriting earlier grades or revisions', () => {
     const file = tempFile();
     const id = 'starter-mtt-bb-vs-btn';
@@ -38,7 +67,7 @@ describe('charts and drills in the store', () => {
     }
     const prior = store.saveChart(chart, 'Existing chart', current.revision);
     store.recordDrillResult(drill({ chartId: id, chartRevision: prior.revision, cards: ['Ah', 'Ad'], action: { kind: 'fold', to: null } }), 'old-attempt');
-    store.db.exec('DELETE FROM schema_migrations WHERE version = 4');
+    store.db.exec('ALTER TABLE drill_attempts DROP COLUMN archived_at; DELETE FROM schema_migrations WHERE version >= 4');
     store.close();
 
     const upgraded = new Store(file);
@@ -50,6 +79,7 @@ describe('charts and drills in the store', () => {
       expect(validateChart(fixed.chart)).toEqual([]);
       expect(upgraded.getChart(id, prior.revision)).toEqual(prior);
       expect(upgraded.getAttempt('old-attempt')).toMatchObject({
+        archivedAt: null,
         chartRevision: prior.revision,
         grade: { options: expect.arrayContaining([expect.objectContaining({ key: 'raise:2500', frequency: 100 })]) },
       });
@@ -74,7 +104,7 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(4);
+    expect(store.schemaVersion()).toBe(6);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
     expect(charts.length).toBeGreaterThanOrEqual(15);
@@ -108,6 +138,7 @@ describe('charts and drills in the store', () => {
 
     // Edit AJo to always fold and save revision 2.
     const edited = structuredClone(r1.chart);
+    edited.name = 'Updated BTN vs CO';
     edited.frequencies.AJo = { fold: 100 };
     const r2 = store.saveChart(edited, 'Fold AJo', 1);
     expect(r2.revision).toBe(2);
@@ -115,18 +146,36 @@ describe('charts and drills in the store', () => {
 
     // The same fold is now supported under revision 2, but the old attempt still says revision 1.
     expect(store.recordDrillResult(drill({ chartRevision: 2, action: { kind: 'fold', to: null } }), 'b').stored).toBe('count');
+    const archived = store.setAttemptArchived('a1', true);
+    expect(archived?.archivedAt).toEqual(expect.any(String));
+    expect(store.setAttemptArchived('a1', true)).toEqual(archived);
     store.close();
 
     store = new Store(file);
     const a1 = store.getAttempt('a1')!;
+    expect(a1.archivedAt).toBe(archived?.archivedAt);
     expect(a1).toMatchObject({ chartRevision: 1, handClass: 'AJo', grade: { departure: 'action' } });
     expect(a1.grade.options.filter((o) => o.frequency > 0).map((o) => o.label)).toEqual(['Call', '3-bet to 8 BB']);
     expect(store.listAttempts().map((a) => a.id).sort()).toEqual(['a1', 'a2']);
+    expect(store.listAttempts().find((a) => a.id === 'a1')?.archivedAt).toBe(archived?.archivedAt);
     expect(store.chartRevisions('starter-cash-btn-vs-co').map((r) => r.revision)).toEqual([2, 1]);
     expect(store.getChart('starter-cash-btn-vs-co', 1)?.chart.frequencies.AJo).toEqual({ 'raise:800': 50, call: 50 });
     const counts = store.drillCounts();
     expect(counts.find((c) => c.chartRevision === 1 && c.actionKey === 'call')?.count).toBe(2);
     expect(counts.find((c) => c.chartRevision === 2 && c.actionKey === 'fold')?.count).toBe(1);
+    store.deleteChart(r1.chart.id);
+    expect(store.drillProgress()).toEqual([
+      {
+        chartId: r1.chart.id, chartRevision: 1, chartName: r1.chart.name, spot: r1.chart.spot,
+        supported: 3, actionDepartures: 1, sizingDepartures: 1,
+      },
+      {
+        chartId: r2.chart.id, chartRevision: 2, chartName: r2.chart.name, spot: r2.chart.spot,
+        supported: 1, actionDepartures: 0, sizingDepartures: 0,
+      },
+    ]);
+    expect(store.setAttemptArchived('a1', false)?.archivedAt).toBeNull();
+    expect(store.getAttempt('a1')?.grade).toEqual(a1.grade);
     store.close();
   });
 });
@@ -141,6 +190,7 @@ describe('chart and drill API', () => {
       const call = (method: string, path: string, body?: unknown) => fetch(api + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
       const current = await (await call('GET', '/charts/starter-cash-btn-vs-co')).json();
       const chart = current.chart;
+      expect(await (await call('GET', '/drills/progress')).json()).toEqual([]);
 
       const bad = structuredClone(chart);
       bad.frequencies.AA = { fold: 40 };
@@ -164,6 +214,24 @@ describe('chart and drill API', () => {
       expect((await (await call('GET', `/drills/attempts/${res.attemptId}`)).json()).chartRevision).toBe(1);
       expect(await (await call('GET', '/drills/attempts')).json()).toHaveLength(1);
       expect(await (await call('GET', '/drills/counts')).json()).toEqual([]);
+      const progress = await (await call('GET', '/drills/progress')).json();
+      expect(progress).toMatchObject([{
+        chartId: chart.id, chartRevision: 1, spot: chart.spot,
+        supported: 0, actionDepartures: 1, sizingDepartures: 0,
+      }]);
+      const attemptPath = `/drills/attempts/${res.attemptId}`;
+      expect((await call('PATCH', attemptPath, { archived: 'yes' })).status).toBe(400);
+      expect((await call('PATCH', '/drills/attempts/missing', { archived: true })).status).toBe(404);
+      expect(await (await call('PATCH', attemptPath, { archived: true })).json()).toMatchObject({
+        id: res.attemptId, archivedAt: expect.any(String),
+      });
+      expect(await (await call('GET', '/drills/progress')).json()).toEqual(progress);
+      expect(await (await call('PATCH', attemptPath, { archived: false })).json()).toMatchObject({
+        id: res.attemptId, archivedAt: null,
+      });
+      expect(await (await call('POST', '/drills', drill({ retryOf: res.attemptId, dealMode: 'retry' }))).json())
+        .toMatchObject({ stored: 'count', reviewedAttemptIds: [res.attemptId] });
+      expect(await (await call('GET', attemptPath)).json()).toMatchObject({ archivedAt: expect.any(String) });
     } finally {
       await new Promise<void>((done) => app.close(() => done()));
       store.close();
