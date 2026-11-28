@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { HandEditor } from './HandEditor.tsx';
 import { Library, PresetsPage } from './Library.tsx';
 import { ReplayView } from './ReplayView.tsx';
+import { ChartsPage } from './ChartsPage.tsx';
+import { ChartEditor } from './ChartEditor.tsx';
+import { DrillPage } from './DrillPage.tsx';
+import { DrillHistory } from './DrillHistory.tsx';
+import { ObservedPage } from './ObservedPage.tsx';
 
 export function navigate(path: string, replace = false) {
   const url = `#${path}`;
@@ -12,7 +17,8 @@ export function navigate(path: string, replace = false) {
 }
 
 function useRoute(): string[] {
-  const read = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  // Query parameters (after '?') are read by the pages themselves.
+  const read = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => {
@@ -31,6 +37,11 @@ export function App() {
   else if (route[0] === 'hand' && route[2] === 'edit') page = <HandEditor key={`edit-${route[1]}`} handId={route[1]} />;
   else if (route[0] === 'hand' && route[1]) page = <ReplayView key={route[1]} handId={route[1]} />;
   else if (route[0] === 'presets') page = <PresetsPage />;
+  else if (route[0] === 'charts' && route[1]) page = <ChartEditor key={`chart-${route[1]}-${location.hash}`} chartId={route[1]} />;
+  else if (route[0] === 'charts') page = <ChartsPage />;
+  else if (route[0] === 'drill' && route[1]) page = <DrillPage key={location.hash} chartId={route[1]} />;
+  else if (route[0] === 'drills') page = <DrillHistory />;
+  else if (route[0] === 'observed') page = <ObservedPage />;
   else page = <Library />;
   return (
     <>
@@ -38,6 +49,9 @@ export function App() {
         <a href="#/" className="brand">♠ Poker Practice</a>
         <nav>
           <a href="#/">Hands</a>
+          <a href="#/charts">Charts</a>
+          <a href="#/drills">Drills</a>
+          <a href="#/observed">Observed play</a>
           <a href="#/presets">Presets</a>
         </nav>
       </header>

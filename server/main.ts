@@ -8,8 +8,10 @@ import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILT_IN_PRESETS } from '../src/engine/hand.ts';
 import type { Preset } from '../src/engine/types.ts';
-import { isHand, isSettings } from './records.ts';
-import { Store } from './db.ts';
+import { chartProblems, isDrillInput, isHand, isSettings } from './records.ts';
+import { ConflictError, InvalidDrillError, NotFoundError, Store } from './db.ts';
+import { randomUUID } from 'node:crypto';
+import type { Chart } from '../src/engine/charts.ts';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const dataFile = resolve(process.env.POKER_DATA_FILE ?? join(root, 'data', 'pokerpractice.sqlite'));
@@ -39,7 +41,7 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
       const url = new URL(req.url ?? '/', 'http://localhost');
       const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
       if (parts[0] === 'api') {
-        const [, resource, id, sub] = parts;
+        const [, resource, id, sub, subId] = parts;
         const method = req.method ?? 'GET';
         if (resource === 'health') return send(res, 200, { ok: true, schemaVersion: store.schemaVersion(), dataFile });
         if (resource === 'hands' && !id && method === 'GET') return send(res, 200, store.listHands());
@@ -66,6 +68,36 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
         if (resource === 'presets' && id && method === 'DELETE') {
           return store.deletePreset(id) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'Preset not found' });
         }
+        if (resource === 'charts' && !id && method === 'GET') return send(res, 200, store.listCharts());
+        if (resource === 'charts' && id && sub === 'revisions' && !subId && method === 'GET') return send(res, 200, store.chartRevisions(id));
+        if (resource === 'charts' && id && method === 'GET') {
+          const rev = sub === 'revisions' ? Number(subId) : undefined;
+          const found = rev === undefined || Number.isInteger(rev) ? store.getChart(id, rev) : null;
+          return found ? send(res, 200, found) : send(res, 404, { error: 'Chart not found' });
+        }
+        if (resource === 'charts' && id && !sub && method === 'PUT') {
+          const body = (await readJson(req)) as { chart?: unknown; note?: unknown; baseRevision?: unknown } | null;
+          const problems = chartProblems(body?.chart);
+          if (!body || (body.chart as Chart | undefined)?.id !== id) problems.unshift('Body is not a chart for this id');
+          if (typeof body?.note !== 'string' || !(body.baseRevision === null || Number.isInteger(body.baseRevision))) problems.unshift('A revision note and base revision are required');
+          if (problems.length) return send(res, 400, { error: problems[0], problems });
+          return send(res, 200, store.saveChart(body!.chart as Chart, (body!.note as string).trim(), body!.baseRevision as number | null));
+        }
+        if (resource === 'charts' && id && method === 'DELETE') {
+          return store.deleteChart(id) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'Chart not found' });
+        }
+        if (resource === 'drills' && !id && method === 'POST') {
+          const body = await readJson(req);
+          if (!isDrillInput(body)) return send(res, 400, { error: 'Body is not a drill result' });
+          return send(res, 200, store.recordDrillResult(body, randomUUID()));
+        }
+        if (resource === 'drills' && id === 'attempts' && !sub && method === 'GET') return send(res, 200, store.listAttempts());
+        if (resource === 'drills' && id === 'attempts' && sub && method === 'GET') {
+          const found = store.getAttempt(sub);
+          return found ? send(res, 200, found) : send(res, 404, { error: 'Attempt not found' });
+        }
+        if (resource === 'drills' && id === 'counts' && method === 'GET') return send(res, 200, store.drillCounts());
+        if (resource === 'decisions' && !id && method === 'GET') return send(res, 200, store.listDecisions());
         return send(res, 404, { error: 'Unknown API route' });
       }
       // Static client with SPA fallback.
@@ -78,6 +110,9 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
       res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' });
       res.end(readFileSync(file));
     } catch (e) {
+      if (e instanceof ConflictError) return send(res, 409, { error: e.message });
+      if (e instanceof NotFoundError) return send(res, 404, { error: e.message });
+      if (e instanceof InvalidDrillError) return send(res, 400, { error: e.message });
       send(res, 500, { error: e instanceof Error ? e.message : String(e) });
     }
   });

@@ -12,8 +12,19 @@ import { stakesLabel } from '../src/engine/money.ts';
 import { replayHand } from '../src/engine/replay.ts';
 import type { GameSettings, HandRecord, Preset } from '../src/engine/types.ts';
 import { cardLabel } from '../src/engine/cards.ts';
+import { gradeAction, makeOption, optionKey, type Chart, type ChartRevision } from '../src/engine/charts.ts';
+import { preflopDecisions, type PreflopDecision } from '../src/engine/decisions.ts';
+import { buildDrillHand, drillActionProblem } from '../src/engine/drill.ts';
+import { starterCharts } from '../src/engine/starterCharts.ts';
+import type { DrillAttempt, DrillCount, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
 
-const MIGRATIONS: string[] = [
+export class ConflictError extends Error {}
+export class NotFoundError extends Error {}
+export class InvalidDrillError extends Error {}
+
+type Migration = string | ((db: DatabaseSync) => void);
+
+const MIGRATIONS: Migration[] = [
   // 1: hands, hand revisions, presets
   `CREATE TABLE hands (
      id TEXT PRIMARY KEY,
@@ -40,6 +51,75 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL,
      settings TEXT NOT NULL
    );`,
+  // 2: reference charts with revisions, drill attempts, and drill counts
+  `CREATE TABLE charts (
+     id TEXT PRIMARY KEY,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     deleted_at TEXT,
+     revision INTEGER NOT NULL,
+     data TEXT NOT NULL
+   );
+   CREATE TABLE chart_revisions (
+     chart_id TEXT NOT NULL REFERENCES charts(id),
+     revision INTEGER NOT NULL,
+     saved_at TEXT NOT NULL,
+     note TEXT NOT NULL,
+     data TEXT NOT NULL,
+     PRIMARY KEY (chart_id, revision)
+   );
+   CREATE TABLE drill_attempts (
+     id TEXT PRIMARY KEY,
+     chart_id TEXT NOT NULL,
+     chart_revision INTEGER NOT NULL,
+     created_at TEXT NOT NULL,
+     retry_of TEXT,
+     data TEXT NOT NULL,
+     FOREIGN KEY (chart_id, chart_revision) REFERENCES chart_revisions(chart_id, revision)
+   );
+   CREATE TABLE drill_counts (
+     chart_id TEXT NOT NULL,
+     chart_revision INTEGER NOT NULL,
+     hand_class TEXT NOT NULL,
+     action_key TEXT NOT NULL,
+     count INTEGER NOT NULL,
+     last_at TEXT NOT NULL,
+     PRIMARY KEY (chart_id, chart_revision, hand_class, action_key),
+     FOREIGN KEY (chart_id, chart_revision) REFERENCES chart_revisions(chart_id, revision)
+   );`,
+  // 3: seed the illustrative starter charts once (deleting one later does not bring it back)
+  (db) => {
+    const now = new Date().toISOString();
+    for (const chart of starterCharts(now)) {
+      const data = JSON.stringify(chart);
+      db.prepare('INSERT INTO charts (id, created_at, updated_at, revision, data) VALUES (?,?,?,1,?)').run(chart.id, now, now, data);
+      db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,1,?,?,?)').run(chart.id, now, 'Illustrative starter range', data);
+    }
+  },
+  // 4: the big blind's ante reduces its available raise-to from 25 BB to 24 BB.
+  (db) => {
+    const id = 'starter-mtt-bb-vs-btn';
+    const row = db.prepare('SELECT data, revision FROM charts WHERE id = ? AND deleted_at IS NULL').get(id) as
+      { data: string; revision: number } | undefined;
+    if (!row) return;
+    const chart = JSON.parse(row.data) as Chart;
+    if (chart.spot.gameType !== 'tournament' || chart.spot.heroPosition !== 'BB' ||
+        chart.spot.depth !== 2500 || !chart.options.some((o) => o.key === 'raise:2500')) return;
+    const shove = makeOption('raise', 2400);
+    chart.options = chart.options.filter((o) => o.key !== 'raise:2500');
+    if (!chart.options.some((o) => o.key === shove.key)) chart.options.push(shove);
+    for (const frequencies of Object.values(chart.frequencies)) {
+      const moved = frequencies['raise:2500'];
+      if (moved !== undefined) frequencies[shove.key] = (frequencies[shove.key] ?? 0) + moved;
+      delete frequencies['raise:2500'];
+    }
+    chart.updatedAt = new Date().toISOString();
+    const data = JSON.stringify(chart);
+    const revision = row.revision + 1;
+    db.prepare('UPDATE charts SET updated_at=?, revision=?, data=? WHERE id=?').run(chart.updatedAt, revision, data, id);
+    db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
+      .run(id, revision, chart.updatedAt, 'Adjusted the all-in size for the big-blind ante', data);
+  },
 ];
 
 export interface HandSummary {
@@ -78,7 +158,8 @@ export class Store {
       if (version <= current) return;
       this.db.exec('BEGIN');
       try {
-        this.db.exec(sql);
+        if (typeof sql === 'string') this.db.exec(sql);
+        else sql(this.db);
         this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(version, new Date().toISOString());
         this.db.exec('COMMIT');
       } catch (e) {
@@ -167,6 +248,125 @@ export class Store {
 
   deletePreset(id: string): boolean {
     return Number(this.db.prepare('DELETE FROM presets WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /* ---------------- Charts ---------------- */
+
+  private toRevision(row: { data: string; revision: number; saved_at: string; note: string }): ChartRevision {
+    return { chart: JSON.parse(row.data) as Chart, revision: row.revision, savedAt: row.saved_at, note: row.note };
+  }
+
+  /** Current revision of every chart that hasn't been deleted. */
+  listCharts(): ChartRevision[] {
+    const rows = this.db.prepare(`SELECT r.data, r.revision, r.saved_at, r.note FROM charts c
+      JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision
+      WHERE c.deleted_at IS NULL ORDER BY c.id`).all() as { data: string; revision: number; saved_at: string; note: string }[];
+    return rows.map((r) => this.toRevision(r));
+  }
+
+  getChart(id: string, revision?: number): ChartRevision | null {
+    const row = (revision === undefined
+      ? this.db.prepare(`SELECT r.data, r.revision, r.saved_at, r.note FROM charts c JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision
+          WHERE c.id = ? AND c.deleted_at IS NULL`).get(id)
+      : this.db.prepare('SELECT data, revision, saved_at, note FROM chart_revisions WHERE chart_id = ? AND revision = ?').get(id, revision)) as
+      { data: string; revision: number; saved_at: string; note: string } | undefined;
+    return row ? this.toRevision(row) : null;
+  }
+
+  chartRevisions(id: string): { revision: number; savedAt: string; note: string }[] {
+    return (this.db.prepare('SELECT revision, saved_at, note FROM chart_revisions WHERE chart_id = ? ORDER BY revision DESC').all(id) as
+      { revision: number; saved_at: string; note: string }[]).map((r) => ({ revision: r.revision, savedAt: r.saved_at, note: r.note }));
+  }
+
+  /**
+   * Saves a new revision. `baseRevision` is the revision the editor started
+   * from (null for a new chart); a mismatch means someone saved in between.
+   */
+  saveChart(input: Chart, note: string, baseRevision: number | null): ChartRevision {
+    const now = new Date().toISOString();
+    const existing = this.db.prepare('SELECT revision, created_at, deleted_at FROM charts WHERE id = ?').get(input.id) as
+      { revision: number; created_at: string; deleted_at: string | null } | undefined;
+    if ((existing?.revision ?? null) !== baseRevision) {
+      throw new ConflictError(existing ? `This chart is now at revision ${existing.revision}; reload it before saving` : 'This chart no longer exists');
+    }
+    const chart: Chart = { ...input, createdAt: existing?.created_at ?? now, updatedAt: now };
+    const revision = (existing?.revision ?? 0) + 1;
+    const data = JSON.stringify(chart);
+    this.transaction(() => {
+      if (existing) this.db.prepare('UPDATE charts SET updated_at=?, deleted_at=NULL, revision=?, data=? WHERE id=?').run(now, revision, data, chart.id);
+      else this.db.prepare('INSERT INTO charts (id, created_at, updated_at, revision, data) VALUES (?,?,?,?,?)').run(chart.id, now, now, revision, data);
+      this.db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)').run(chart.id, revision, now, note, data);
+    });
+    return { chart, revision, savedAt: now, note };
+  }
+
+  /** Soft delete: revisions stay so earlier attempts keep their reference. */
+  deleteChart(id: string): boolean {
+    return Number(this.db.prepare('UPDATE charts SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(new Date().toISOString(), id).changes) > 0;
+  }
+
+  /* ---------------- Drills ---------------- */
+
+  /** Grades against the revision the player saw and stores an attempt (departure) or a count (supported). */
+  recordDrillResult(input: DrillResultInput, id: string): DrillResult {
+    const rev = this.getChart(input.chartId, input.chartRevision);
+    if (!rev) throw new NotFoundError(`Chart ${input.chartId} revision ${input.chartRevision} not found`);
+    let table;
+    try {
+      table = buildDrillHand(rev.chart.spot, input.cards);
+    } catch (error) {
+      throw new InvalidDrillError(error instanceof Error ? error.message : String(error));
+    }
+    const problem = drillActionProblem(table, input.action);
+    if (problem) throw new InvalidDrillError(problem);
+    const { handClass } = table;
+    const grade = gradeAction(rev.chart, handClass, input.action);
+    const now = new Date().toISOString();
+    if (grade.supported) {
+      const key = optionKey(input.action.kind, input.action.to);
+      this.db.prepare(`INSERT INTO drill_counts (chart_id, chart_revision, hand_class, action_key, count, last_at) VALUES (?,?,?,?,1,?)
+        ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
+      return { grade, stored: 'count', attemptId: null };
+    }
+    const attempt: DrillAttempt = {
+      id, createdAt: now, chartId: input.chartId, chartRevision: input.chartRevision, chartName: rev.chart.name, spot: rev.chart.spot,
+      provenance: rev.chart.provenance, cards: input.cards, handClass, action: input.action, grade, seed: input.seed, dealMode: input.dealMode, retryOf: input.retryOf,
+    };
+    this.db.prepare('INSERT INTO drill_attempts (id, chart_id, chart_revision, created_at, retry_of, data) VALUES (?,?,?,?,?,?)')
+      .run(id, input.chartId, input.chartRevision, now, input.retryOf, JSON.stringify(attempt));
+    return { grade, stored: 'attempt', attemptId: id };
+  }
+
+  listAttempts(): DrillAttempt[] {
+    return (this.db.prepare('SELECT data FROM drill_attempts ORDER BY created_at DESC').all() as { data: string }[]).map((r) => JSON.parse(r.data));
+  }
+
+  getAttempt(id: string): DrillAttempt | null {
+    const row = this.db.prepare('SELECT data FROM drill_attempts WHERE id = ?').get(id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  drillCounts(): DrillCount[] {
+    return (this.db.prepare('SELECT * FROM drill_counts ORDER BY last_at DESC').all() as {
+      chart_id: string; chart_revision: number; hand_class: string; action_key: string; count: number; last_at: string;
+    }[]).map((r) => ({ chartId: r.chart_id, chartRevision: r.chart_revision, handClass: r.hand_class, actionKey: r.action_key, count: r.count, lastAt: r.last_at }));
+  }
+
+  /** The hero's preflop decisions from every hand in the library. */
+  listDecisions(): PreflopDecision[] {
+    const rows = this.db.prepare('SELECT data FROM hands WHERE deleted_at IS NULL').all() as { data: string }[];
+    return rows.flatMap((r) => preflopDecisions(migrateHand(JSON.parse(r.data))));
+  }
+
+  private transaction(fn: () => void) {
+    this.db.exec('BEGIN');
+    try {
+      fn();
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 }
 

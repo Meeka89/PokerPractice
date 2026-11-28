@@ -23,6 +23,14 @@ Start with a six-handed preset and editable table size. Store each seat’s actu
 - **Antes:** both big-blind antes and per-player antes are supported, and hyper presets default to the big-blind ante. With a big-blind ante, a short big blind posts the blind before the ante. Per-player antes are posted before the blinds.
 - **Partial hands:** a hand can stop at a marked hero **decision point**. Recording the hero's action there is optional, and play after the last recorded action is explicitly not recorded.
 
+## Hand generation decisions (for Milestones 2–3)
+
+- **Spots:** generated hands start from a spot. A spot is an ordinary hand record (setup, prior action, and a marked hero decision), so the same rules engine runs drills, simulated play, and replays. Each deal stores its random seed, so a hand can be retried with the same cards.
+- **Drill dealing is fully random,** like a real table. Folding is a single keystroke and the next hand is dealt immediately.
+- **Storing drill decisions:** the same rule applies to every preflop action: fold, limp, call, or raise. A full attempt record is saved only when the chosen action departs from the reference chart, meaning the chart gives that action a 0% frequency for the hand. Examples: folding a hand the chart always plays, limping where the chart never limps, calling a hand the chart only folds or 3-bets, or raising a hand the chart folds. A raise in a size the chart doesn't use for that hand is also a departure, even when the chart does raise that hand (for example, 4 BB where the chart raises to 2.5 BB). The record stores the size chosen and the chart's sizes. Actions the chart supports, including one side of a mixed strategy, are saved only as a per-spot count of hand class, action, and chart revision. That way the observed action rates, mixed-strategy frequencies, and opportunity counts in Milestone 4 include every decision, and the leak checks aren't biased.
+- **Practice copies of real hands:** the board and the opponents' unknown cards are re-dealt for each run, so practice is about the decision, not one result. Cards that were known in the real hand stay fixed.
+- **Simulated opponents:** opponents make decisions through one interface. It receives only what that opponent could see (its own cards, the board, and the action so far) and returns an action, which the rules engine validates. The first opponents are profiles you can inspect, built from tendencies (Milestone 3). Stronger opponents backed by a language model, through an API or running locally, can be added later behind the same interface. They are not in scope yet.
+
 ## Milestone 1 — Log a real hand and replay it ✅ Complete (verified 2026-11-28)
 
 Build the local data store, game settings, and a guided manual hand-entry screen. Capture game type, stakes or buy-in, positions, blinds and antes, starting stacks, known cards, and street-by-street actions and amounts. Accept a partial hand that ends at the decision the player remembers. Mark unknown details explicitly. Validate turn order, cards, and chip commitments as the hand is entered.
@@ -43,7 +51,7 @@ Build the local data store, game settings, and a guided manual hand-entry screen
 - Showdown winners and hand results are not recorded yet.
 - Amounts are precise to 0.01 BB. A custom cash stake whose small blind isn't a whole 0.01 BB (for example $1/$3) is rejected.
 
-## Milestone 2 — Look up ranges and drill hard preflop spots
+## Milestone 2 — Look up ranges and drill hard preflop spots ✅ Complete (verified 2026-11-28)
 
 Create a standalone chart library with an editable 13×13 hand grid. Key a chart by game type, table configuration, hero and opponent positions, stack depth, and action faced, including raise sizes. Support opening, facing an open, and facing a 3-bet. Provide clearly labeled illustrative starter ranges, editable action frequencies, and saved revisions. Show uncovered spots explicitly.
 
@@ -52,6 +60,36 @@ Let the player filter logged decisions into an **observed play** grid. Selecting
 Deal targeted fold/call/raise drills from a selected chart, including hands with mixed actions. After the player acts, reveal the reference frequencies, sizing, and chart revision. Support retries from saved spots.
 
 **Done when** the player can look up button versus cutoff at 100 BB, edit a hand to mix calls and 3-bets, practice that spot, and see both supported actions in feedback. Earlier attempts retain the chart revision used when they were played.
+
+**Verification:**
+- The acceptance scenario was walked through in the browser against an isolated SQLite file.
+  - Looking up Cash 6-max, BTN facing a CO 2.5 BB open at 100 BB found the "BTN vs CO open" starter chart.
+  - Before any edits, folding KQo in a drill was saved as a departure against revision 1 (the chart calls KQo 100%).
+  - In the chart editor, KQo was changed to call 50% and 3-bet to 8 BB 50%, and saved as revision 2 with a note.
+  - Drilling KQo showed "Supported (mixed strategy)" for both the call and the 3-bet. The feedback listed both actions at 50%, with the sizing and "revision 2".
+  - A 3-bet to 10 BB was graded as a sizing departure.
+  - After a reload, the drill history still showed the first fold as revision 1 ("now rev 2", chart said call 100%). Retrying it dealt the same K♦Q♣ and explained the revision change.
+- **Fully random dealing:** folds the chart supports dealt the next hand immediately and were stored only as counts. A fold of 66, which the chart calls, was saved for review.
+- **Unsaved-changes guard:** leaving the chart editor with unsaved changes asked for confirmation, and canceling kept the edit.
+- **Observed play:** two logged hands appeared in the observed-play grid. Selecting a cell showed each hand, its action, position, situation, and depth.
+- **Replay regression:** a saved hand replay reloaded and stepped through correctly.
+- **Follow-up Edge check:** an observed AJo hand opened a targeted drill, and both the call and the 8 BB 3-bet were counted. The big-blind tournament drill rejected a raise to 25 BB and accepted the 24 BB shove after the ante. With a delayed save, advancing and retrying waited for the result, and retrying a departure kept its link to the original attempt.
+- **Automated tests:** 58 tests pass. The type check and production build pass. The suite covers
+  - range notation, chart validation, and every starter chart;
+  - mixed, action, and sizing grading, and chart matching within ±10% depth;
+  - classifying logged decisions;
+  - reproducible seeded deals, and building every starter spot through the rules engine;
+  - upgrading a Milestone 1 database (hands kept, starter charts seeded once);
+  - stale-save conflicts and departure-only attempt storage that keeps its revision;
+  - invalid chart spots, illegal drill actions, and observed decisions with invalid hero cards;
+  - correcting the tournament shove in a new revision while retaining earlier grades, and restoring chart revisions, attempts, and counts from a live SQLite backup.
+
+**Known limits:**
+- Starter charts are hand-written illustrative ranges, not solver output. They cover cash 6-max at 100 BB and tournament 6-max at 25 BB with a big-blind ante. Other configurations are listed as uncovered until you create charts for them.
+- A chart matches a spot when positions and raise sizes are exactly equal and the effective stack is within ±10% of the chart's depth. Raise sizing in drills must also match exactly; there is no tolerance (see the hand generation decisions above).
+- Observed play classifies first-in, single-raised, and 3-bet-pot decisions. Limped pots, multiway pots, and 4-bet-or-more decisions are listed as "Other" without a chart.
+- Retrying a saved attempt is graded on the chart's current revision. The original attempt keeps its own revision.
+- Charts don't record the small-blind size, so cash drill tables use the 0.4 BB small blind from the default cash preset.
 
 ## Milestone 3 — Play a difficult spot through the river
 

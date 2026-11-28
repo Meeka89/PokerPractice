@@ -40,3 +40,11 @@ export function positionNames(buttonSeat: number, size: number): Record<number, 
   });
   return names;
 }
+
+/** Position names in preflop acting order (first to act first). */
+export function preflopOrder(size: number): string[] {
+  const button = size;
+  const names = positionNames(button, size);
+  const first = size === 2 ? button : seatAfter(button, 3, size);
+  return Array.from({ length: size }, (_, i) => names[seatAfter(first, i, size)]);
+}

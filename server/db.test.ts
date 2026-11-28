@@ -16,7 +16,7 @@ function tempFile() {
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 describe('Store', () => {
-  it('restores a live backup with hand revisions and saved presets', () => {
+  it('restores a live backup with hands, presets, chart revisions, and drill results', () => {
     const file = tempFile();
     const target = file + '.backup';
     const store = new Store(file);
@@ -26,6 +26,12 @@ describe('Store', () => {
       store.saveHand(hand);
       store.saveHand({ ...hand, label: 'second save' });
       store.savePreset({ id: 'hyper-preset', name: 'Hyper', settings, builtIn: false });
+      const chartId = 'starter-cash-btn-vs-co';
+      const original = store.getChart(chartId)!;
+      const result = { chartId, chartRevision: 1, cards: ['Ah', 'Jd'] as [string, string], seed: 1, dealMode: 'all' as const, retryOf: null };
+      store.recordDrillResult({ ...result, action: { kind: 'fold', to: null } }, 'departure');
+      store.recordDrillResult({ ...result, action: { kind: 'call', to: null } }, 'supported');
+      store.saveChart({ ...original.chart, name: 'Updated BTN vs CO' }, 'Updated name', 1);
       execFileSync(process.execPath, [fileURLToPath(new URL('./backup.ts', import.meta.url)), target],
         { env: { ...process.env, POKER_DATA_FILE: file } });
       store.deleteHand(hand.id);
@@ -34,6 +40,10 @@ describe('Store', () => {
         expect(restored.getHand(hand.id)).toMatchObject({ revision: 2, hand: { label: 'second save' } });
         expect(restored.handRevisions(hand.id)).toHaveLength(2);
         expect(restored.listPresets()[0].settings).toEqual(settings);
+        expect(restored.getChart(chartId)).toMatchObject({ revision: 2, chart: { name: 'Updated BTN vs CO' } });
+        expect(restored.getChart(chartId, 1)).toEqual(original);
+        expect(restored.getAttempt('departure')).toMatchObject({ chartRevision: 1, grade: { departure: 'action' } });
+        expect(restored.drillCounts()).toMatchObject([{ chartId, chartRevision: 1, actionKey: 'call', count: 1 }]);
       } finally {
         restored.close();
       }
@@ -54,7 +64,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(1);
+    expect(store.schemaVersion()).toBe(4);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);

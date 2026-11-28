@@ -1,4 +1,7 @@
 import type { HandRecord, Preset } from '../engine/types.ts';
+import type { Chart, ChartRevision } from '../engine/charts.ts';
+import type { DrillAttempt, DrillCount, DrillResult, DrillResultInput } from '../engine/attempts.ts';
+import type { PreflopDecision } from '../engine/decisions.ts';
 
 export interface HandSummary {
   id: string;
@@ -36,4 +39,16 @@ export const api = {
   listPresets: () => request<Preset[]>('GET', '/api/presets'),
   savePreset: (p: Preset) => request<Preset>('PUT', `/api/presets/${encodeURIComponent(p.id)}`, p),
   deletePreset: (id: string) => request<{ ok: true }>('DELETE', `/api/presets/${encodeURIComponent(id)}`),
+  listCharts: () => request<ChartRevision[]>('GET', '/api/charts'),
+  getChart: (id: string, revision?: number) =>
+    request<ChartRevision>('GET', `/api/charts/${encodeURIComponent(id)}${revision === undefined ? '' : `/revisions/${revision}`}`),
+  chartRevisions: (id: string) => request<{ revision: number; savedAt: string; note: string }[]>('GET', `/api/charts/${encodeURIComponent(id)}/revisions`),
+  saveChart: (chart: Chart, note: string, baseRevision: number | null) =>
+    request<ChartRevision>('PUT', `/api/charts/${encodeURIComponent(chart.id)}`, { chart, note, baseRevision }),
+  deleteChart: (id: string) => request<{ ok: true }>('DELETE', `/api/charts/${encodeURIComponent(id)}`),
+  recordDrill: (input: DrillResultInput) => request<DrillResult>('POST', '/api/drills', input),
+  listAttempts: () => request<DrillAttempt[]>('GET', '/api/drills/attempts'),
+  getAttempt: (id: string) => request<DrillAttempt>('GET', `/api/drills/attempts/${encodeURIComponent(id)}`),
+  drillCounts: () => request<DrillCount[]>('GET', '/api/drills/counts'),
+  listDecisions: () => request<PreflopDecision[]>('GET', '/api/decisions'),
 };
