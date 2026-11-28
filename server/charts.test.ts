@@ -108,6 +108,7 @@ describe('charts and drills in the store', () => {
 
     // Edit AJo to always fold and save revision 2.
     const edited = structuredClone(r1.chart);
+    edited.name = 'Updated BTN vs CO';
     edited.frequencies.AJo = { fold: 100 };
     const r2 = store.saveChart(edited, 'Fold AJo', 1);
     expect(r2.revision).toBe(2);
@@ -127,6 +128,17 @@ describe('charts and drills in the store', () => {
     const counts = store.drillCounts();
     expect(counts.find((c) => c.chartRevision === 1 && c.actionKey === 'call')?.count).toBe(2);
     expect(counts.find((c) => c.chartRevision === 2 && c.actionKey === 'fold')?.count).toBe(1);
+    store.deleteChart(r1.chart.id);
+    expect(store.drillProgress()).toEqual([
+      {
+        chartId: r1.chart.id, chartRevision: 1, chartName: r1.chart.name, spot: r1.chart.spot,
+        supported: 3, actionDepartures: 1, sizingDepartures: 1,
+      },
+      {
+        chartId: r2.chart.id, chartRevision: 2, chartName: r2.chart.name, spot: r2.chart.spot,
+        supported: 1, actionDepartures: 0, sizingDepartures: 0,
+      },
+    ]);
     store.close();
   });
 });
@@ -141,6 +153,7 @@ describe('chart and drill API', () => {
       const call = (method: string, path: string, body?: unknown) => fetch(api + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
       const current = await (await call('GET', '/charts/starter-cash-btn-vs-co')).json();
       const chart = current.chart;
+      expect(await (await call('GET', '/drills/progress')).json()).toEqual([]);
 
       const bad = structuredClone(chart);
       bad.frequencies.AA = { fold: 40 };
@@ -164,6 +177,10 @@ describe('chart and drill API', () => {
       expect((await (await call('GET', `/drills/attempts/${res.attemptId}`)).json()).chartRevision).toBe(1);
       expect(await (await call('GET', '/drills/attempts')).json()).toHaveLength(1);
       expect(await (await call('GET', '/drills/counts')).json()).toEqual([]);
+      expect(await (await call('GET', '/drills/progress')).json()).toMatchObject([{
+        chartId: chart.id, chartRevision: 1, spot: chart.spot,
+        supported: 0, actionDepartures: 1, sizingDepartures: 0,
+      }]);
     } finally {
       await new Promise<void>((done) => app.close(() => done()));
       store.close();

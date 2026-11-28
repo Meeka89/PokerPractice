@@ -97,6 +97,7 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
           return found ? send(res, 200, found) : send(res, 404, { error: 'Attempt not found' });
         }
         if (resource === 'drills' && id === 'counts' && method === 'GET') return send(res, 200, store.drillCounts());
+        if (resource === 'drills' && id === 'progress' && !sub && method === 'GET') return send(res, 200, store.drillProgress());
         if (resource === 'decisions' && !id && method === 'GET') return send(res, 200, store.listDecisions());
         return send(res, 404, { error: 'Unknown API route' });
       }

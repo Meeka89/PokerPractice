@@ -16,7 +16,7 @@ import { gradeAction, makeOption, optionKey, type Chart, type ChartRevision } fr
 import { preflopDecisions, type PreflopDecision } from '../src/engine/decisions.ts';
 import { buildDrillHand, drillActionProblem } from '../src/engine/drill.ts';
 import { starterCharts } from '../src/engine/starterCharts.ts';
-import type { DrillAttempt, DrillCount, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
+import type { DrillAttempt, DrillCount, DrillProgress, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
 
 export class ConflictError extends Error {}
 export class NotFoundError extends Error {}
@@ -350,6 +350,44 @@ export class Store {
     return (this.db.prepare('SELECT * FROM drill_counts ORDER BY last_at DESC').all() as {
       chart_id: string; chart_revision: number; hand_class: string; action_key: string; count: number; last_at: string;
     }[]).map((r) => ({ chartId: r.chart_id, chartRevision: r.chart_revision, handClass: r.hand_class, actionKey: r.action_key, count: r.count, lastAt: r.last_at }));
+  }
+
+  /** Combines counted actions and saved departures against each original chart revision. */
+  drillProgress(): DrillProgress[] {
+    const rows = this.db.prepare(`
+      WITH results AS (
+        SELECT chart_id, chart_revision, SUM(count) AS supported, 0 AS action_departures, 0 AS sizing_departures
+        FROM drill_counts
+        GROUP BY chart_id, chart_revision
+        UNION ALL
+        SELECT chart_id, chart_revision, 0,
+          COUNT(*) FILTER (WHERE json_extract(data, '$.grade.departure') = 'action'),
+          COUNT(*) FILTER (WHERE json_extract(data, '$.grade.departure') = 'sizing')
+        FROM drill_attempts
+        GROUP BY chart_id, chart_revision
+      ), totals AS (
+        SELECT chart_id, chart_revision, SUM(supported) AS supported,
+          SUM(action_departures) AS action_departures, SUM(sizing_departures) AS sizing_departures
+        FROM results
+        GROUP BY chart_id, chart_revision
+      )
+      SELECT totals.*, json_extract(revision.data, '$.name') AS chart_name, json_extract(revision.data, '$.spot') AS spot
+      FROM totals
+      JOIN chart_revisions AS revision ON revision.chart_id = totals.chart_id AND revision.revision = totals.chart_revision
+      ORDER BY chart_name COLLATE NOCASE, totals.chart_id, totals.chart_revision DESC
+    `).all() as {
+      chart_id: string; chart_revision: number; chart_name: string; spot: string;
+      supported: number; action_departures: number; sizing_departures: number;
+    }[];
+    return rows.map((row) => ({
+      chartId: row.chart_id,
+      chartRevision: row.chart_revision,
+      chartName: row.chart_name,
+      spot: JSON.parse(row.spot) as DrillProgress['spot'],
+      supported: row.supported,
+      actionDepartures: row.action_departures,
+      sizingDepartures: row.sizing_departures,
+    }));
   }
 
   /** The hero's preflop decisions from every hand in the library. */

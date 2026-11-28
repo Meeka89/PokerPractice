@@ -59,5 +59,6 @@ Choose 2–10 seats, move the button, select your seat, name opponents, and ente
   - A departure is saved as a full attempt with that revision's frequencies: an action the chart gives 0%, or a raise at a size the chart doesn't use.
   - Supported actions only add to per-spot counts, and a fold the chart supports deals the next hand immediately.
 - **History and retries:** the drill history lists departures with the revision they were graded on, and lets you retry the same cards.
+- **Drill progress:** see the share of decisions supported by the reference chart, the number of decisions, and separate action and sizing departure counts. Review progress overall or by spot and chart revision, then filter the saved departures and retry a hand.
 
-Simulated opponents, progress analysis, and ICM review are planned in later milestones. [Project roadmap](roadmap.md)
+Simulated opponents, real-hand leak analysis, historical drill trends, and ICM review are planned in later milestones. [Project roadmap](roadmap.md)

@@ -53,3 +53,13 @@ export interface DrillCount {
   count: number;
   lastAt: string;
 }
+
+export interface DrillProgress {
+  chartId: string;
+  chartRevision: number;
+  chartName: string;
+  spot: ChartSpot;
+  supported: number;
+  actionDepartures: number;
+  sizingDepartures: number;
+}
