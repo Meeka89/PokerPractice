@@ -30,13 +30,13 @@ The server listens on 127.0.0.1 only. To use a different port, set `POKER_PORT`.
 
 ## Where data lives
 
-Every hand is recorded in big blinds, with its cash stakes or tournament buy-in kept as a label. All hands, presets, and saved revisions are in one SQLite file:
+Every hand is recorded in big blinds, with its cash stakes or tournament buy-in kept as a label. All hands, presets, reference charts (with every revision), drill departures, and drill counts are in one SQLite file:
 
 ```
 data/pokerpractice.sqlite
 ```
 
-Set `POKER_DATA_FILE` to keep the file somewhere else. Every save adds a row to the hand's revision history. Deleting a hand only hides it, so its revisions stay in the file. Schema changes run as numbered migrations on startup, so a newer version upgrades the existing file in place.
+Set `POKER_DATA_FILE` to keep the file somewhere else. Every save adds a row to the hand's or chart's revision history. Deleting a hand or chart only hides it, so its revisions stay in the file. That way, saved drill attempts can still show the chart revision they were graded against. The illustrative starter charts are added once, when a database is first upgraded to schema 3. A deleted starter chart is not added back. Schema changes run as numbered migrations on startup, so a newer version upgrades the existing file in place.
 
 ## Backup
 
@@ -75,4 +75,5 @@ The suite includes betting-rule regressions, API round trips, and restoring a li
 
 - `src/engine/`: the single rules engine (turn order, legal actions, streets, pots, side pots, stacks) and exact money parsing. It is shared by the client and server.
 - `server/`: the SQLite store, migrations, JSON API, and backup script.
-- `src/client/`: the React UI (hand library, guided hand entry, replay).
+- `src/client/`: the React UI (hand library, guided hand entry, replay, chart library and editor, observed play, and drills).
+- `src/engine/range.ts`, `charts.ts`, `starterCharts.ts`, `decisions.ts`, `drill.ts`: hand classes and range notation, chart keys and grading, the starter ranges, classifying logged preflop decisions, and building drill spots.
