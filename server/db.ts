@@ -322,6 +322,11 @@ export class Store {
   recordDrillResult(input: DrillResultInput, id: string): DrillResult {
     const rev = this.getChart(input.chartId, input.chartRevision);
     if (!rev) throw new NotFoundError(`Chart ${input.chartId} revision ${input.chartRevision} not found`);
+    const source = input.retryOf === null ? null : this.getAttempt(input.retryOf);
+    if (input.retryOf !== null && (input.dealMode !== 'retry' || !source || source.chartId !== input.chartId ||
+        !source.cards.every((card) => input.cards.includes(card)))) {
+      throw new InvalidDrillError('A linked retry must use the saved departure’s chart and cards');
+    }
     let table;
     try {
       table = buildDrillHand(rev.chart.spot, input.cards);
@@ -335,9 +340,16 @@ export class Store {
     const now = new Date().toISOString();
     if (grade.supported) {
       const key = optionKey(input.action.kind, input.action.to);
-      this.db.prepare(`INSERT INTO drill_counts (chart_id, chart_revision, hand_class, action_key, count, last_at) VALUES (?,?,?,?,1,?)
-        ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
-      return { grade, stored: 'count', attemptId: null };
+      let reviewedAttemptId: string | null = null;
+      this.transaction(() => {
+        this.db.prepare(`INSERT INTO drill_counts (chart_id, chart_revision, hand_class, action_key, count, last_at) VALUES (?,?,?,?,1,?)
+          ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
+        if (source) {
+          const archived = this.db.prepare('UPDATE drill_attempts SET archived_at = ? WHERE id = ? AND archived_at IS NULL').run(now, source.id);
+          if (Number(archived.changes) > 0) reviewedAttemptId = source.id;
+        }
+      });
+      return { grade, stored: 'count', attemptId: null, reviewedAttemptId };
     }
     const attempt: Omit<DrillAttempt, 'archivedAt'> = {
       id, createdAt: now, chartId: input.chartId, chartRevision: input.chartRevision, chartName: rev.chart.name, spot: rev.chart.spot,
@@ -345,7 +357,7 @@ export class Store {
     };
     this.db.prepare('INSERT INTO drill_attempts (id, chart_id, chart_revision, created_at, retry_of, data) VALUES (?,?,?,?,?,?)')
       .run(id, input.chartId, input.chartRevision, now, input.retryOf, JSON.stringify(attempt));
-    return { grade, stored: 'attempt', attemptId: id };
+    return { grade, stored: 'attempt', attemptId: id, reviewedAttemptId: null };
   }
 
   listAttempts(): DrillAttempt[] {

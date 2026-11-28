@@ -24,6 +24,34 @@ const drill = (over: Partial<DrillResultInput> = {}): DrillResultInput => ({
 });
 
 describe('charts and drills in the store', () => {
+  it('archives only the linked departure after a chart-supported retry', () => {
+    const store = new Store(':memory:');
+    try {
+      const fold = { kind: 'fold' as const, to: null };
+      const source = drill({ action: fold });
+      store.recordDrillResult(source, 'departure');
+      store.recordDrillResult(source, 'other-departure');
+      const retry = drill({ dealMode: 'retry', retryOf: 'departure' });
+      expect(store.recordDrillResult({ ...retry, action: fold }, 'missed-retry')).toMatchObject({
+        stored: 'attempt', reviewedAttemptId: null,
+      });
+      expect(store.getAttempt('departure')?.archivedAt).toBeNull();
+      expect(() => store.recordDrillResult({ ...retry, cards: ['As', 'Kd'] }, 'wrong-cards')).toThrow('saved departure');
+      expect(store.drillCounts()).toHaveLength(0);
+      expect(store.recordDrillResult(retry, 'supported-retry')).toMatchObject({
+        stored: 'count', reviewedAttemptId: 'departure',
+      });
+      expect(store.getAttempt('departure')?.archivedAt).toEqual(expect.any(String));
+      expect(store.getAttempt('other-departure')?.archivedAt).toBeNull();
+      expect(store.drillProgress()).toMatchObject([{ supported: 1, actionDepartures: 3, sizingDepartures: 0 }]);
+      expect(store.recordDrillResult(retry, 'already-reviewed')).toMatchObject({
+        stored: 'count', reviewedAttemptId: null,
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   it('upgrades an existing tournament shove without rewriting earlier grades or revisions', () => {
     const file = tempFile();
     const id = 'starter-mtt-bb-vs-btn';
@@ -200,6 +228,9 @@ describe('chart and drill API', () => {
       expect(await (await call('PATCH', attemptPath, { archived: false })).json()).toMatchObject({
         id: res.attemptId, archivedAt: null,
       });
+      expect(await (await call('POST', '/drills', drill({ retryOf: res.attemptId, dealMode: 'retry' }))).json())
+        .toMatchObject({ stored: 'count', reviewedAttemptId: res.attemptId });
+      expect(await (await call('GET', attemptPath)).json()).toMatchObject({ archivedAt: expect.any(String) });
     } finally {
       await new Promise<void>((done) => app.close(() => done()));
       store.close();

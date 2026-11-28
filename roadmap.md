@@ -76,7 +76,8 @@ Deal targeted fold/call/raise drills from a selected chart, including hands with
 - **Follow-up Edge check:** an observed AJo hand opened a targeted drill, and both the call and the 8 BB 3-bet were counted. The big-blind tournament drill rejected a raise to 25 BB and accepted the 24 BB shove after the ante. With a delayed save, advancing and retrying waited for the result, and retrying a departure kept its link to the original attempt.
 - **Drill progress follow-up:** the Drills page shows chart agreement and decision counts across all saved drills and by spot and chart revision. Action and sizing departures have separate counts, with filters and links to retry saved hands. The Edge check confirmed a 60% overall rate from five decisions across two revisions and retried a filtered sizing departure.
 - **Departure archive and drill selection:** the Edge check confirmed that archiving and restoring a departure preserves chart agreement and per-chart totals across revisions and reloads. Random drill opened different active charts with different random draws. The SQLite tests cover the archive upgrade, persistence, and backup restore.
-- **Automated tests:** 58 tests pass. The type check and production build pass. The suite covers
+- **Random departure review:** the Edge check retried unreviewed departures, kept an incorrect retry's original departure pending, archived it after a supported answer, and returned to Drills when the queue was clear.
+- **Automated tests:** 59 tests pass. The type check and production build pass. The suite covers
   - range notation, chart validation, and every starter chart;
   - mixed, action, and sizing grading, and chart matching within ±10% depth;
   - classifying logged decisions;

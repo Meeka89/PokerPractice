@@ -44,6 +44,7 @@ export interface DrillResult {
   grade: Grade;
   stored: 'attempt' | 'count';
   attemptId: string | null;
+  reviewedAttemptId: string | null;
 }
 
 export interface DrillCount {
