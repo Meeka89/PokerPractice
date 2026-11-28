@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DrillAttempt, DrillProgress } from '../engine/attempts.ts';
 import { cardLabel } from '../engine/cards.ts';
 import { spotLabel, type ChartRevision } from '../engine/charts.ts';
+import { buildDrillHand } from '../engine/drill.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
 import { ProvenanceBadge } from './ChartsPage.tsx';
@@ -9,8 +10,19 @@ import { ProvenanceBadge } from './ChartsPage.tsx';
 type ProgressCounts = Pick<DrillProgress, 'supported' | 'actionDepartures' | 'sizingDepartures'>;
 
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
-const decisionCount = (counts: ProgressCounts) => counts.supported + counts.actionDepartures + counts.sizingDepartures;
+const departureCount = (counts: ProgressCounts) => counts.actionDepartures + counts.sizingDepartures;
+const decisionCount = (counts: ProgressCounts) => counts.supported + departureCount(counts);
 const agreement = (counts: ProgressCounts) => decisionCount(counts) === 0 ? '—' : percent.format(counts.supported / decisionCount(counts));
+
+function addCounts(left: ProgressCounts, right: ProgressCounts): ProgressCounts {
+  return {
+    supported: left.supported + right.supported,
+    actionDepartures: left.actionDepartures + right.actionDepartures,
+    sizingDepartures: left.sizingDepartures + right.sizingDepartures,
+  };
+}
+
+const zeroCounts: ProgressCounts = { supported: 0, actionDepartures: 0, sizingDepartures: 0 };
 
 export function DrillHistory() {
   const [attempts, setAttempts] = useState<DrillAttempt[] | null>(null);
@@ -19,6 +31,9 @@ export function DrillHistory() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<DrillProgress | null>(null);
   const [departureType, setDepartureType] = useState('all');
+  const [showArchive, setShowArchive] = useState(false);
+  const [pendingArchive, setPendingArchive] = useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const departuresHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -29,27 +44,61 @@ export function DrillHistory() {
     }, (e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
+  const randomCharts = useMemo(() => charts.filter(({ chart }) => {
+    try {
+      buildDrillHand(chart.spot, ['As', 'Kd']);
+      return true;
+    } catch {
+      return false;
+    }
+  }), [charts]);
+
   if (error) return <div className="alert error">Could not load drills: {error}</div>;
   if (!attempts) return <p>Loading…</p>;
 
   const current = new Map(charts.map((r) => [r.chart.id, r]));
-  const overall = progress.reduce((total, row) => ({
-    supported: total.supported + row.supported,
-    actionDepartures: total.actionDepartures + row.actionDepartures,
-    sizingDepartures: total.sizingDepartures + row.sizingDepartures,
-  }), { supported: 0, actionDepartures: 0, sizingDepartures: 0 });
-  const visibleAttempts = attempts.filter((a) =>
+  const overall = progress.reduce(addCounts, zeroCounts);
+  const byChart = new Map<string, ProgressCounts>();
+  for (const row of progress) {
+    byChart.set(row.chartId, addCounts(byChart.get(row.chartId) ?? zeroCounts, row));
+  }
+  const unreviewed = attempts.filter((a) => !a.archivedAt);
+  const visibleAttempts = (showArchive ? attempts.filter((a) => a.archivedAt) : unreviewed).filter((a) =>
     (!selected || (a.chartId === selected.chartId && a.chartRevision === selected.chartRevision)) &&
     (departureType === 'all' || a.grade.departure === departureType));
   const reviewDepartures = (row: DrillProgress) => {
     setSelected(row);
     setDepartureType('all');
+    setShowArchive(!unreviewed.some((a) => a.chartId === row.chartId && a.chartRevision === row.chartRevision));
     departuresHeading.current?.focus();
+  };
+  const setArchived = async (id: string, archived: boolean) => {
+    setPendingArchive(id);
+    setArchiveError(null);
+    try {
+      const updated = await api.setAttemptArchived(id, archived);
+      setAttempts((previous) => previous?.map((a) => a.id === id ? updated : a) ?? null);
+      departuresHeading.current?.focus();
+    } catch (e) {
+      setArchiveError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPendingArchive(null);
+    }
+  };
+  const startRandom = () => {
+    const pick = randomCharts[Math.floor(Math.random() * randomCharts.length)];
+    if (pick) navigate(`/drill/${pick.chart.id}`);
   };
 
   return (
     <div>
       <div className="toolbar"><h1>Drills</h1></div>
+
+      <section className="panel">
+        <h2>Random drill</h2>
+        <p className="muted small">Pick a random spot from your available charts and deal any starting hand.</p>
+        <button type="button" className="primary" disabled={randomCharts.length === 0} onClick={startRandom}>Start random drill</button>
+      </section>
 
       <section className="panel">
         <h2>Drill progress</h2>
@@ -85,9 +134,14 @@ export function DrillHistory() {
 
       <section className="panel">
         <h2 ref={departuresHeading} tabIndex={-1}>Saved departures</h2>
-        <p className="muted small">Each attempt keeps the chart revision and frequencies it was graded against, even after the chart changes.</p>
+        <p className="muted small">Mark a departure reviewed to move it to the archive. Archived hands still count toward your progress.</p>
+        {archiveError && <p role="alert" className="alert error">Could not update the departure. {archiveError}</p>}
         {attempts.length > 0 && (
           <div className="row drill-departure-filters">
+            <div className="row" role="group" aria-label="Departure status">
+              <button type="button" aria-pressed={!showArchive} onClick={() => setShowArchive(false)}>To review ({unreviewed.length})</button>
+              <button type="button" aria-pressed={showArchive} onClick={() => setShowArchive(true)}>Archive ({attempts.length - unreviewed.length})</button>
+            </div>
             {selected && (
               <>
                 <span>{selected.chartName}, revision {selected.chartRevision}</span>
@@ -103,7 +157,7 @@ export function DrillHistory() {
             </label>
           </div>
         )}
-        {visibleAttempts.length === 0 ? <p className="muted">{attempts.length ? 'No departures match these filters.' : 'No departures saved yet.'}</p> : (
+        {visibleAttempts.length === 0 ? <p className="muted">{showArchive ? 'No archived departures to show.' : 'No departures to review for this view.'}</p> : (
           <table className="library">
             <thead><tr><th>When</th><th>Chart</th><th>Hand</th><th>You</th><th>Chart said (at that revision)</th><th>Type</th><th /></tr></thead>
             <tbody>
@@ -123,6 +177,9 @@ export function DrillHistory() {
                     <td className="status-invalid">{a.grade.departure === 'sizing' ? 'Sizing' : 'Action'}</td>
                     <td className="row-buttons">
                       {now && <button type="button" onClick={() => navigate(`/drill/${a.chartId}?attempt=${a.id}`)}>Retry</button>}
+                      <button type="button" disabled={pendingArchive !== null} onClick={() => setArchived(a.id, !a.archivedAt)}>
+                        {pendingArchive === a.id ? 'Saving…' : a.archivedAt ? 'Restore to review' : 'Mark reviewed'}
+                      </button>
                     </td>
                   </tr>
                 );
@@ -134,21 +191,26 @@ export function DrillHistory() {
 
       <section className="panel">
         <h2>Start a drill</h2>
-        <p className="muted small">Hands are dealt fully at random unless you choose mixed or selected hands on the drill page. A fold the chart supports deals the next hand right away.</p>
+        <p className="muted small">Hands played and departures include all revisions of each chart.</p>
         <table className="library">
-          <thead><tr><th>Chart</th><th>Spot</th><th>Source</th><th /></tr></thead>
+          <thead><tr><th>Chart</th><th>Spot</th><th>Source</th><th>Hands played</th><th>Departures</th><th /></tr></thead>
           <tbody>
-            {charts.map((r) => (
-              <tr key={r.chart.id}>
-                <td><a href={`#/charts/${r.chart.id}`}>{r.chart.name}</a> <span className="muted">rev {r.revision}</span></td>
-                <td>{spotLabel(r.chart.spot)}</td>
-                <td><ProvenanceBadge kind={r.chart.provenance.kind} /></td>
-                <td className="row-buttons">
-                  <button type="button" onClick={() => navigate(`/drill/${r.chart.id}`)}>Drill</button>
-                  <button type="button" onClick={() => navigate(`/drill/${r.chart.id}?mode=mixed`)}>Mixed hands</button>
-                </td>
-              </tr>
-            ))}
+            {charts.map((r) => {
+              const counts = byChart.get(r.chart.id) ?? zeroCounts;
+              return (
+                <tr key={r.chart.id}>
+                  <td><a href={`#/charts/${r.chart.id}`}>{r.chart.name}</a> <span className="muted">rev {r.revision}</span></td>
+                  <td>{spotLabel(r.chart.spot)}</td>
+                  <td><ProvenanceBadge kind={r.chart.provenance.kind} /></td>
+                  <td>{decisionCount(counts)}</td>
+                  <td>{departureCount(counts)}</td>
+                  <td className="row-buttons">
+                    <button type="button" onClick={() => navigate(`/drill/${r.chart.id}`)}>Drill</button>
+                    <button type="button" onClick={() => navigate(`/drill/${r.chart.id}?mode=mixed`)}>Mixed hands</button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </section>

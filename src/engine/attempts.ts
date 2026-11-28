@@ -24,6 +24,7 @@ export interface DrillResultInput {
 export interface DrillAttempt {
   id: string;
   createdAt: string;
+  archivedAt: string | null;
   chartId: string;
   chartRevision: number;
   chartName: string;

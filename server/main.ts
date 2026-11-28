@@ -96,6 +96,12 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
           const found = store.getAttempt(sub);
           return found ? send(res, 200, found) : send(res, 404, { error: 'Attempt not found' });
         }
+        if (resource === 'drills' && id === 'attempts' && sub && !subId && method === 'PATCH') {
+          const body = (await readJson(req)) as { archived?: unknown } | null;
+          if (typeof body?.archived !== 'boolean') return send(res, 400, { error: 'Set archived to true or false' });
+          const updated = store.setAttemptArchived(sub, body.archived);
+          return updated ? send(res, 200, updated) : send(res, 404, { error: 'Attempt not found' });
+        }
         if (resource === 'drills' && id === 'counts' && method === 'GET') return send(res, 200, store.drillCounts());
         if (resource === 'drills' && id === 'progress' && !sub && method === 'GET') return send(res, 200, store.drillProgress());
         if (resource === 'decisions' && !id && method === 'GET') return send(res, 200, store.listDecisions());

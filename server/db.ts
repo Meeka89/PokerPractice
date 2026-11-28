@@ -120,7 +120,18 @@ const MIGRATIONS: Migration[] = [
     db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
       .run(id, revision, chart.updatedAt, 'Adjusted the all-in size for the big-blind ante', data);
   },
+  // 5: archive reviewed departures separately from their original grades.
+  'ALTER TABLE drill_attempts ADD COLUMN archived_at TEXT',
 ];
+
+interface StoredAttempt {
+  data: string;
+  archived_at: string | null;
+}
+
+function readAttempt(row: StoredAttempt): DrillAttempt {
+  return { ...JSON.parse(row.data), archivedAt: row.archived_at };
+}
 
 export interface HandSummary {
   id: string;
@@ -328,7 +339,7 @@ export class Store {
         ON CONFLICT DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run(input.chartId, input.chartRevision, handClass, key, now);
       return { grade, stored: 'count', attemptId: null };
     }
-    const attempt: DrillAttempt = {
+    const attempt: Omit<DrillAttempt, 'archivedAt'> = {
       id, createdAt: now, chartId: input.chartId, chartRevision: input.chartRevision, chartName: rev.chart.name, spot: rev.chart.spot,
       provenance: rev.chart.provenance, cards: input.cards, handClass, action: input.action, grade, seed: input.seed, dealMode: input.dealMode, retryOf: input.retryOf,
     };
@@ -338,12 +349,23 @@ export class Store {
   }
 
   listAttempts(): DrillAttempt[] {
-    return (this.db.prepare('SELECT data FROM drill_attempts ORDER BY created_at DESC').all() as { data: string }[]).map((r) => JSON.parse(r.data));
+    return (this.db.prepare('SELECT data, archived_at FROM drill_attempts ORDER BY created_at DESC').all() as unknown as StoredAttempt[])
+      .map(readAttempt);
   }
 
   getAttempt(id: string): DrillAttempt | null {
-    const row = this.db.prepare('SELECT data FROM drill_attempts WHERE id = ?').get(id) as { data: string } | undefined;
-    return row ? JSON.parse(row.data) : null;
+    const row = this.db.prepare('SELECT data, archived_at FROM drill_attempts WHERE id = ?').get(id) as StoredAttempt | undefined;
+    return row ? readAttempt(row) : null;
+  }
+
+  setAttemptArchived(id: string, archived: boolean): DrillAttempt | null {
+    const row = this.db.prepare(`
+      UPDATE drill_attempts
+      SET archived_at = CASE WHEN ? THEN COALESCE(archived_at, ?) ELSE NULL END
+      WHERE id = ?
+      RETURNING data, archived_at
+    `).get(archived ? 1 : 0, new Date().toISOString(), id) as StoredAttempt | undefined;
+    return row ? readAttempt(row) : null;
   }
 
   drillCounts(): DrillCount[] {

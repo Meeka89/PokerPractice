@@ -38,7 +38,7 @@ describe('charts and drills in the store', () => {
     }
     const prior = store.saveChart(chart, 'Existing chart', current.revision);
     store.recordDrillResult(drill({ chartId: id, chartRevision: prior.revision, cards: ['Ah', 'Ad'], action: { kind: 'fold', to: null } }), 'old-attempt');
-    store.db.exec('DELETE FROM schema_migrations WHERE version = 4');
+    store.db.exec('ALTER TABLE drill_attempts DROP COLUMN archived_at; DELETE FROM schema_migrations WHERE version >= 4');
     store.close();
 
     const upgraded = new Store(file);
@@ -50,6 +50,7 @@ describe('charts and drills in the store', () => {
       expect(validateChart(fixed.chart)).toEqual([]);
       expect(upgraded.getChart(id, prior.revision)).toEqual(prior);
       expect(upgraded.getAttempt('old-attempt')).toMatchObject({
+        archivedAt: null,
         chartRevision: prior.revision,
         grade: { options: expect.arrayContaining([expect.objectContaining({ key: 'raise:2500', frequency: 100 })]) },
       });
@@ -74,7 +75,7 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(4);
+    expect(store.schemaVersion()).toBe(5);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
     expect(charts.length).toBeGreaterThanOrEqual(15);
@@ -116,13 +117,18 @@ describe('charts and drills in the store', () => {
 
     // The same fold is now supported under revision 2, but the old attempt still says revision 1.
     expect(store.recordDrillResult(drill({ chartRevision: 2, action: { kind: 'fold', to: null } }), 'b').stored).toBe('count');
+    const archived = store.setAttemptArchived('a1', true);
+    expect(archived?.archivedAt).toEqual(expect.any(String));
+    expect(store.setAttemptArchived('a1', true)).toEqual(archived);
     store.close();
 
     store = new Store(file);
     const a1 = store.getAttempt('a1')!;
+    expect(a1.archivedAt).toBe(archived?.archivedAt);
     expect(a1).toMatchObject({ chartRevision: 1, handClass: 'AJo', grade: { departure: 'action' } });
     expect(a1.grade.options.filter((o) => o.frequency > 0).map((o) => o.label)).toEqual(['Call', '3-bet to 8 BB']);
     expect(store.listAttempts().map((a) => a.id).sort()).toEqual(['a1', 'a2']);
+    expect(store.listAttempts().find((a) => a.id === 'a1')?.archivedAt).toBe(archived?.archivedAt);
     expect(store.chartRevisions('starter-cash-btn-vs-co').map((r) => r.revision)).toEqual([2, 1]);
     expect(store.getChart('starter-cash-btn-vs-co', 1)?.chart.frequencies.AJo).toEqual({ 'raise:800': 50, call: 50 });
     const counts = store.drillCounts();
@@ -139,6 +145,8 @@ describe('charts and drills in the store', () => {
         supported: 1, actionDepartures: 0, sizingDepartures: 0,
       },
     ]);
+    expect(store.setAttemptArchived('a1', false)?.archivedAt).toBeNull();
+    expect(store.getAttempt('a1')?.grade).toEqual(a1.grade);
     store.close();
   });
 });
@@ -177,10 +185,21 @@ describe('chart and drill API', () => {
       expect((await (await call('GET', `/drills/attempts/${res.attemptId}`)).json()).chartRevision).toBe(1);
       expect(await (await call('GET', '/drills/attempts')).json()).toHaveLength(1);
       expect(await (await call('GET', '/drills/counts')).json()).toEqual([]);
-      expect(await (await call('GET', '/drills/progress')).json()).toMatchObject([{
+      const progress = await (await call('GET', '/drills/progress')).json();
+      expect(progress).toMatchObject([{
         chartId: chart.id, chartRevision: 1, spot: chart.spot,
         supported: 0, actionDepartures: 1, sizingDepartures: 0,
       }]);
+      const attemptPath = `/drills/attempts/${res.attemptId}`;
+      expect((await call('PATCH', attemptPath, { archived: 'yes' })).status).toBe(400);
+      expect((await call('PATCH', '/drills/attempts/missing', { archived: true })).status).toBe(404);
+      expect(await (await call('PATCH', attemptPath, { archived: true })).json()).toMatchObject({
+        id: res.attemptId, archivedAt: expect.any(String),
+      });
+      expect(await (await call('GET', '/drills/progress')).json()).toEqual(progress);
+      expect(await (await call('PATCH', attemptPath, { archived: false })).json()).toMatchObject({
+        id: res.attemptId, archivedAt: null,
+      });
     } finally {
       await new Promise<void>((done) => app.close(() => done()));
       store.close();

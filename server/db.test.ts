@@ -30,6 +30,7 @@ describe('Store', () => {
       const original = store.getChart(chartId)!;
       const result = { chartId, chartRevision: 1, cards: ['Ah', 'Jd'] as [string, string], seed: 1, dealMode: 'all' as const, retryOf: null };
       store.recordDrillResult({ ...result, action: { kind: 'fold', to: null } }, 'departure');
+      const archived = store.setAttemptArchived('departure', true);
       store.recordDrillResult({ ...result, action: { kind: 'call', to: null } }, 'supported');
       store.saveChart({ ...original.chart, name: 'Updated BTN vs CO' }, 'Updated name', 1);
       execFileSync(process.execPath, [fileURLToPath(new URL('./backup.ts', import.meta.url)), target],
@@ -42,7 +43,9 @@ describe('Store', () => {
         expect(restored.listPresets()[0].settings).toEqual(settings);
         expect(restored.getChart(chartId)).toMatchObject({ revision: 2, chart: { name: 'Updated BTN vs CO' } });
         expect(restored.getChart(chartId, 1)).toEqual(original);
-        expect(restored.getAttempt('departure')).toMatchObject({ chartRevision: 1, grade: { departure: 'action' } });
+        expect(restored.getAttempt('departure')).toMatchObject({
+          chartRevision: 1, archivedAt: archived?.archivedAt, grade: { departure: 'action' },
+        });
         expect(restored.drillCounts()).toMatchObject([{ chartId, chartRevision: 1, actionKey: 'call', count: 1 }]);
       } finally {
         restored.close();
@@ -64,7 +67,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(4);
+    expect(store.schemaVersion()).toBe(5);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);
