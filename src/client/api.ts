@@ -2,6 +2,7 @@ import type { HandAction, HandRecord, PracticeDecisionReview, Preset } from '../
 import type { Chart, ChartRevision } from '../engine/charts.ts';
 import type { DrillAttempt, DrillProgress, DrillResult, DrillResultInput } from '../engine/attempts.ts';
 import type { ObservedHand } from '../engine/observed.ts';
+import type { TrendEvidence } from '../engine/trends.ts';
 import type { PracticeResult } from '../engine/practiceResults.ts';
 import type { OpponentProfile, ProfileRevision } from '../engine/opponents.ts';
 import type { IcmAttempt, IcmChoice, IcmPracticeInput } from '../engine/icmPractice.ts';
@@ -77,6 +78,7 @@ export const api = {
     request<DrillAttempt>('PATCH', `/api/drills/attempts/${encodeURIComponent(id)}`, { archived }),
   drillProgress: () => request<DrillProgress[]>('GET', '/api/drills/progress'),
   observedHands: () => request<ObservedHand[]>('GET', '/api/observed'),
+  drillEvidence: () => request<TrendEvidence[]>('GET', '/api/trends/drills'),
   practiceResults: () => request<PracticeResult[]>('GET', '/api/practice-results'),
   listIcmAttempts: () => request<IcmAttempt[]>('GET', '/api/icm-attempts'),
   recordIcmAttempt: (id: string, choice: IcmChoice, input: IcmPracticeInput) =>

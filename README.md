@@ -153,5 +153,6 @@ The suite includes betting-rule regressions, API round trips, and restoring a li
 - `server/`: the SQLite store, migrations, JSON API, and backup script.
 - `src/client/`: the React UI (hand library, guided hand entry, replay, chart library and editor, observed play, drills, simulated play, and opponent types).
 - `src/engine/evaluator.ts`, `showdown.ts`: hand evaluation and pot awards (side pots, split pots, net results).
+- `src/engine/trends.ts`: preflop leak trends (action rates against the charts for the hands held, with the flagging thresholds).
 - `src/engine/strength.ts`, `preflopOrder.ts`, `opponents.ts`, `sim.ts`: the preflop ranking and postflop strength levels, the regular/unknown/rookie opponent types and their decision interface, and the seeded simulator for fresh deals, chart spots, and practice copies of logged decisions.
 - `src/engine/range.ts`, `charts.ts`, `starterCharts.ts`, `decisions.ts`, `drill.ts`: hand classes and range notation, chart keys and grading, the starter ranges, classifying logged preflop decisions, and building drill spots.

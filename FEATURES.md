@@ -80,6 +80,15 @@ Choose 2–10 seats, move the button, select your seat, name opponents, and ente
 - **When the hand ends:** you see who won each pot, every shown hand, and your net result in BB. The hand is saved as a practice hand linked to where it started. You can play the same spot again against another type with one click.
 - **Opponents page:** view and edit each type's assumptions, including opening ranges by position (with a grid preview), 3-bet and call ranges, fold to 3-bet, 4-bet, c-bet, bet size, and bet, continue, and raise rates by hand strength. Every save is a revision, and each practice hand records the revision it was played against.
 
+## Trends
+
+- **The Trends page:** compares how often you fold, check, call and raise preflop with how often the reference chart would, for the exact hands you held. Real cash hands, real tournament hands, simulated hands and drills are separate samples.
+- **Flagged trends:** a spot is flagged only with enough decisions and a gap too large to be chance, such as "Possible overfolding: Cash 6-max, 100 BB · BB facing an open". Each flag explains why in plain numbers and lists every contributing decision, linked to its replay step.
+- **Each flag also shows:**
+  - a per-hand table of your actions against the chart's mix;
+  - a link to drill exactly the hands behind the gap.
+- **Coverage and dates:** each sample shows the date range and lists the decisions that could not be compared, with the reason (no recorded cards, or no matching chart).
+
 ## Showdowns and results
 
 - Replays award every pot at showdown (side pots and split pots included), name the winning hands, and show each seat's net result.
