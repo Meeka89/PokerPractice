@@ -1,6 +1,6 @@
 import { UNITS_PER_BB, type GameSettings, type HandAction, type HandRecord, type Preset, type Units } from './types.ts';
 
-export const CURRENT_FORMAT_VERSION = 2;
+export const CURRENT_FORMAT_VERSION = 3;
 
 /** Common cash stakes offered in the setup (cents). "Other" allows any. */
 export const CASH_STAKES = [
@@ -45,7 +45,7 @@ export function newHand(settings: GameSettings, id: string, now = new Date().toI
   const size = settings.tableSize;
   return {
     id,
-    formatVersion: 2,
+    formatVersion: 3,
     origin: { kind: 'real' },
     createdAt: now,
     updatedAt: now,
@@ -55,7 +55,7 @@ export function newHand(settings: GameSettings, id: string, now = new Date().toI
     settings: structuredClone(settings),
     buttonSeat: size,
     heroSeat: 1,
-    seats: Array.from({ length: size }, (_, i) => ({ seat: i + 1, name: '', stack: settings.defaultStack })),
+    seats: Array.from({ length: size }, (_, i) => ({ seat: i + 1, name: '', stack: settings.defaultStack, type: 'unknown' as const })),
     holeCards: {},
     board: [],
     actions: [],
@@ -65,7 +65,7 @@ export function newHand(settings: GameSettings, id: string, now = new Date().toI
 
 /** Resizes the table, keeping existing seats and dropping cards/actions for removed seats. */
 export function resizeTable(hand: HandRecord, size: number): HandRecord {
-  const seats = Array.from({ length: size }, (_, i) => hand.seats[i] ?? { seat: i + 1, name: '', stack: hand.settings.defaultStack });
+  const seats = Array.from({ length: size }, (_, i) => hand.seats[i] ?? { seat: i + 1, name: '', stack: hand.settings.defaultStack, type: 'unknown' as const });
   const holeCards = Object.fromEntries(Object.entries(hand.holeCards).filter(([s]) => Number(s) <= size));
   return {
     ...hand,
@@ -135,8 +135,18 @@ export function migrateHand(data: unknown): HandRecord {
   if (version > CURRENT_FORMAT_VERSION) {
     throw new Error(`Hand ${hand.id} was saved by a newer version (format ${version})`);
   }
-  if (version >= 2) return hand as unknown as HandRecord;
+  if (version >= 3) return hand as unknown as HandRecord;
+  return addSeatTypes(version === 2 ? hand : fromV1(hand));
+}
 
+/** Format 2 → 3: every seat gets an opponent type; with no read recorded it is "unknown". */
+function addSeatTypes(hand: Record<string, unknown>): HandRecord {
+  const v2 = hand as unknown as Omit<HandRecord, 'seats'> & { seats: Omit<HandRecord['seats'][number], 'type'>[] };
+  return { ...v2, formatVersion: 3, seats: v2.seats.map((s) => ({ ...s, type: 'unknown' as const })) };
+}
+
+/** Format 1 → 2: cents/chips → hundredths of a big blind. */
+function fromV1(hand: Record<string, unknown>): Record<string, unknown> {
   const v1 = hand as unknown as Omit<HandRecord, 'settings' | 'formatVersion'> & { settings: V1Settings };
   const { convert, wasInexact } = scaler(v1.settings.blinds.bb || 1);
   const settings = convertSettings(v1.settings, convert);

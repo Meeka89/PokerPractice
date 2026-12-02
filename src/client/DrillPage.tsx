@@ -16,6 +16,7 @@ import { optionStyles } from './components/RangeGrid.tsx';
 import { decisionFacts } from './format.ts';
 
 interface Deal {
+  number: number;
   seed: number | null;
   cards: [Card, Card];
   table: DrillTable;
@@ -55,6 +56,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
   const [loadingReview, setLoadingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const raiseRef = useRef<HTMLInputElement>(null);
+  const dealNumber = useRef(0);
 
   const pool = useCallback((r: ChartRevision, m: DealMode): HandClass[] | null => {
     if (m === 'mixed') return mixedClasses(r.chart);
@@ -65,7 +67,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
   const dealNew = useCallback((r: ChartRevision, m: DealMode) => {
     const seed = randomSeed();
     const cards = dealCards(seed, pool(r, m));
-    setDeal({ seed, cards, table: buildDrillHand(r.chart.spot, cards), mode: m, retryOf: null });
+    setDeal({ number: ++dealNumber.current, seed, cards, table: buildDrillHand(r.chart.spot, cards), mode: m, retryOf: null });
     setOutcome(null);
     setRaiseText('');
     setRaiseError(null);
@@ -84,7 +86,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
           if (cancelled) return;
           if (a.chartId !== chartId) throw new Error('The saved departure belongs to another chart');
           setSourceAttempt(a);
-          setDeal({ seed: a.seed, cards: a.cards, table: buildDrillHand(r.chart.spot, a.cards), mode: 'retry', retryOf: a.id });
+          setDeal({ number: ++dealNumber.current, seed: a.seed, cards: a.cards, table: buildDrillHand(r.chart.spot, a.cards), mode: 'retry', retryOf: a.id });
         } else {
           dealNew(r, mode === 'mixed' && !mixedClasses(r.chart).length ? 'all' : mode);
         }
@@ -153,7 +155,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
 
   const retry = () => {
     if (!deal || !outcome) return;
-    setDeal({ ...deal, mode: 'retry', retryOf: deal.retryOf ?? outcome.attemptId });
+    setDeal({ ...deal, number: ++dealNumber.current, mode: 'retry', retryOf: deal.retryOf ?? outcome.attemptId });
     setOutcome(null);
   };
 
@@ -172,8 +174,9 @@ export function DrillPage({ chartId }: { chartId: string }) {
         }
         return;
       }
-      if (k === 'f') act({ kind: 'fold', to: null });
-      else if (k === 'c') act({ kind: 'call', to: null });
+      if (k === 'f' && legal?.canFold) act({ kind: 'fold', to: null });
+      else if (k === 'x' && legal?.canCheck) act({ kind: 'check', to: null });
+      else if (k === 'c' && legal?.canCall) act({ kind: 'call', to: null });
       else if (k === 'r') {
         e.preventDefault();
         raiseRef.current?.focus();
@@ -226,7 +229,8 @@ export function DrillPage({ chartId }: { chartId: string }) {
       <div className="replay-grid">
         <div>
           <Table state={frame.state} settings={deal.table.hand.settings} buttonSeat={deal.table.hand.buttonSeat} heroSeat={deal.table.heroSeat}
-            board={[]} boardVisible={0} holeCards={deal.table.hand.holeCards} revealOpponents={false} pots={frame.pots} potTotal={frame.potTotal} />
+            board={[]} boardVisible={0} holeCards={deal.table.hand.holeCards} revealOpponents={false} pots={frame.pots} potTotal={frame.potTotal}
+            motion={{ id: String(deal.number), step: 0 }} />
           {recent.length > 0 && (
             <section className="panel">
               <h2>This session <span className="muted">· {recent.length} recent, {departures} departure{departures === 1 ? '' : 's'}</span></h2>
@@ -255,10 +259,11 @@ export function DrillPage({ chartId }: { chartId: string }) {
             {!outcome ? (
               <>
                 <div className="action-buttons">
-                  <button type="button" className="act fold" onClick={() => act({ kind: 'fold', to: null })}><kbd>F</kbd> Fold</button>
-                  <button type="button" className="act call" onClick={() => act({ kind: 'call', to: null })}>
+                  {legal.canFold && <button type="button" className="act fold" onClick={() => act({ kind: 'fold', to: null })}><kbd>F</kbd> Fold</button>}
+                  {legal.canCheck && <button type="button" className="act check" onClick={() => act({ kind: 'check', to: null })}><kbd>X</kbd> Check</button>}
+                  {legal.canCall && <button type="button" className="act call" onClick={() => act({ kind: 'call', to: null })}>
                     <kbd>C</kbd> {chart.spot.scenario === 'open' ? 'Limp' : 'Call'} {formatBB(legal.toCall)}
-                  </button>
+                  </button>}
                   {chartRaises.map((o, i) => (
                     <button key={o.key} type="button" className="act raise" onClick={() => act({ kind: 'raise', to: o.to })}>
                       <kbd>{i + 1}</kbd> {styles.find((s) => s.key === o.key)?.label}

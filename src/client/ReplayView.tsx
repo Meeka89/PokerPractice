@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
+import { cardLabel } from '../engine/cards.ts';
 import { formatBB, stakesLabel } from '../engine/money.ts';
 import { replayHand } from '../engine/replay.ts';
-import type { HandRecord } from '../engine/types.ts';
-import { api } from './api.ts';
+import { outcomeSummary } from '../engine/showdown.ts';
+import { OPPONENT_LABEL } from '../engine/sim.ts';
+import type { HandRecord, PracticeDecisionReview } from '../engine/types.ts';
+import { api, type HandSummary } from './api.ts';
 import { navigate } from './App.tsx';
 import { Table } from './components/Table.tsx';
+import { PracticeFeedback } from './components/PracticeFeedback.tsx';
+import { CopyHandButton } from './components/CopyHandButton.tsx';
 import { decisionFacts, fmtFor } from './format.ts';
 
 export function ReplayView({ handId }: { handId: string }) {
@@ -13,6 +18,9 @@ export function ReplayView({ handId }: { handId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const [reveal, setReveal] = useState(false);
+  const [practice, setPractice] = useState<HandSummary[]>([]);
+  const [computed, setComputed] = useState<{ reviews: PracticeDecisionReview[]; revision: number } | null>(null);
+  const [reviewError, setReviewError] = useState('');
 
   useEffect(() => {
     api.getHand(handId).then(
@@ -22,11 +30,21 @@ export function ReplayView({ handId }: { handId: string }) {
       },
       (e) => setError(e instanceof Error ? e.message : String(e)),
     );
+    // Practice hands that started from a decision in this hand.
+    api.listHands().then((list) => setPractice(list.filter((h) => h.sourceHandId === handId)), () => setPractice([]));
+    api.getHandDecisionReviews(handId).then(setComputed, (e: Error) => setReviewError(e.message));
   }, [handId]);
 
   const rep = useMemo(() => (hand ? replayHand(hand, fmtFor(hand.settings)) : null), [hand]);
   const frames = rep?.frames ?? [];
   const last = frames.length - 1;
+
+  useEffect(() => {
+    const target = new URLSearchParams(location.hash.split('?')[1]).get('action');
+    if (target === null || !/^\d+$/.test(target) || !rep) return;
+    const actionFrame = rep.frames.findIndex((frame) => frame.actionIndex === Number(target));
+    if (actionFrame > 0) setIndex(actionFrame - 1);
+  }, [rep]);
 
   const decisionFrame = useMemo(() => {
     if (!hand || hand.decisionPoint === null || !rep) return null;
@@ -64,6 +82,17 @@ export function ReplayView({ handId }: { handId: string }) {
   const atEnd = index >= last;
   const showdown = frame.state.phase === 'showdown';
   const invalid = rep.actions.find((a) => a.status !== 'ok');
+  const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
+  const opponentChart = frame.actionIndex === null ? undefined : origin?.opponentChartActions?.find((entry) => entry.actionIndex === frame.actionIndex);
+  const random = origin?.start.kind === 'fresh' ? origin.start.random : undefined;
+  const tournament = origin?.start.kind === 'tournament' ? origin.start : null;
+  // The index of the next action at this step: it is the hero's decision when the hero is to act.
+  const nextAction = frames.slice(0, index + 1).filter((f) => f.kind === 'action').length;
+  const heroToAct = frame.legal?.seat === hand.heroSeat;
+  const fmt = fmtFor(settings);
+  const outcome = rep.outcome;
+  const heroNet = outcome?.net?.[hand.heroSeat] ?? null;
+  const reviews = computed?.revision === revision ? computed.reviews : (hand.decisionReviews ?? []).filter((review) => review.kind);
 
   return (
     <div className="replay">
@@ -72,12 +101,28 @@ export function ReplayView({ handId }: { handId: string }) {
           {hand.label || 'Hand replay'} <span className="muted">· {stakesLabel(settings)} · {hand.playedAt ?? 'date unknown'} · rev {revision}</span>
         </h1>
         <span className="spacer" />
-        <button type="button" onClick={() => navigate(`/hand/${hand.id}/edit`)}>Edit hand</button>
+        <CopyHandButton id={hand.id} hand={hand} reviews={computed?.revision === revision ? computed.reviews : undefined} />
+        {!tournament && <button type="button" onClick={() => navigate(`/hand/${hand.id}/edit`)}>Edit hand</button>}
       </div>
+      {origin && (
+        <div className="alert decision">
+          Practice hand vs {origin.opponents.map((o) => `${rep.positions[o.seat]} ${OPPONENT_LABEL[o.type]} (rev ${o.profileRevision})`).join(', ')}.{' '}
+          {origin.start.kind === 'hand' && <>Started from <a href={`#/hand/${origin.start.sourceHandId}`}>the logged hand</a> at action {origin.start.sourceActionIndex + 1}. </>}
+          {origin.start.kind === 'chart' && <>Started from a chart spot (revision {origin.start.chartRevision}). </>}
+          {origin.start.kind === 'fresh' && (random ? <>A random {settings.game.type} deal. </> : <>A fresh deal. </>)}
+          {tournament ? <a href={`#/play/tournaments/${tournament.tournamentId}`}>Back to tournament</a>
+            : <a href={origin.start.kind === 'hand' ? `#/play?hand=${origin.start.sourceHandId}&action=${origin.start.sourceActionIndex}`
+            : origin.start.kind === 'chart' ? `#/play?chart=${origin.start.chartId}`
+            : random ? `#/play?random=${settings.game.type}&type=${random.opponents}` : '#/play'}>
+            {random ? `Deal another random ${settings.game.type} hand` : 'Play this spot again'}
+          </a>}
+        </div>
+      )}
       <div className="replay-grid">
         <div>
           <Table state={frame.state} settings={settings} buttonSeat={hand.buttonSeat} heroSeat={hand.heroSeat} board={hand.board} boardVisible={frame.boardVisible}
-            holeCards={hand.holeCards} revealOpponents={reveal || showdown} pots={frame.pots} potTotal={frame.potTotal} />
+            holeCards={hand.holeCards} revealOpponents={reveal || showdown} pots={frame.pots} potTotal={frame.potTotal}
+            motion={{ id: hand.id, step: index }} awards={atEnd ? outcome?.won : null} />
           <div className="replay-controls">
             <button type="button" onClick={() => setIndex(0)} disabled={index === 0} aria-label="First step">⏮</button>
             <button type="button" onClick={() => setIndex(index - 1)} disabled={index === 0} aria-label="Previous step">◀ Back</button>
@@ -94,7 +139,27 @@ export function ReplayView({ handId }: { handId: string }) {
         <div>
           <section className="panel">
             <h2>{frame.label}</h2>
+            {opponentChart && <p className="muted small">{opponentChart.chartName} · chart rev {opponentChart.chartRevision}
+              {opponentChart.referenceTableSize ? ` · ${opponentChart.referenceTableSize}-max reference for ${settings.tableSize} players` : ''}
+              {opponentChart.depthDifference ? ` · chart ${formatBB(Math.abs(opponentChart.depthDifference))} ${opponentChart.depthDifference < 0 ? 'deeper' : 'shallower'} than effective stack` : ''}
+            </p>}
             {index === decisionFrame && <div className="alert decision">◆ Decision point: the hero acts here.</div>}
+            {heroToAct && (
+              <button type="button" onClick={() => navigate(`/play?hand=${hand.id}&action=${nextAction}`)}>▶ Practice from here vs simulated opponents</button>
+            )}
+            {atEnd && outcome && (
+              <div className={`alert ${outcome.unresolved ? 'warning' : 'ok'}`}>
+                {outcomeSummary(outcome, rep.positions, fmt)}.
+                {heroNet !== null && <> Hero {heroNet >= 0 ? 'won' : 'lost'} {formatBB(Math.abs(heroNet), bb)}.</>}
+                {outcome.kind === 'showdown' && !outcome.unresolved && (
+                  <ul className="small">
+                    {Object.entries(outcome.hands).map(([seat, v]) => (
+                      <li key={seat}>{rep.positions[Number(seat)]}: {(hand.holeCards[seat] ?? []).map((c) => cardLabel(c)).join(' ')} — {v.label}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {frame.legal ? (
               <div className="facts">
                 {decisionFacts(frame.state, frame.legal, settings, frame.potTotal).map((f) => (
@@ -111,6 +176,8 @@ export function ReplayView({ handId }: { handId: string }) {
               <div className="alert error">Replay stops before action {invalid.index + 1}: {rep.actions[invalid.index].message}</div>
             )}
           </section>
+          {reviewError && <p className="muted small">Could not load a full decision review. {reviewError}</p>}
+          <PracticeFeedback reviews={reviews.filter((review) => review.actionIndex < nextAction)} />
           <section className="panel">
             <h2>Hand history</h2>
             <ol className="frame-list">
@@ -126,6 +193,19 @@ export function ReplayView({ handId }: { handId: string }) {
               {atEnd && rep.unrecordedRemainder && <li className="unrecorded">… later play not recorded</li>}
             </ol>
           </section>
+          {practice.length > 0 && (
+            <section className="panel">
+              <h2>Practice from this hand</h2>
+              <ul>
+                {practice.map((p) => (
+                  <li key={p.id}>
+                    <a href={`#/hand/${p.id}`}>{p.label}</a> <span className="muted">· {p.playedAt} · vs {p.opponentTypes.join(', ')}</span>
+                    {p.heroNet !== null && <span className={p.heroNet >= 0 ? 'status-complete' : 'status-invalid'}> {p.heroNet >= 0 ? '+' : '−'}{formatBB(Math.abs(p.heroNet), p.bigBlind)}</span>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {atEnd && hand.notes && (
             <section className="panel"><h2>Notes</h2><p className="notes">{hand.notes}</p></section>
           )}

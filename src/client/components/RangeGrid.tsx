@@ -14,13 +14,14 @@ const RAISE_COLORS = ['#f08c3a', '#e04848', '#b061f0', '#ff5fa8'];
 export const FOLD_COLOR = '#4a5363';
 export const CALL_COLOR = '#2fa36b';
 
-/** Stable colors and letters per chart option: F, C/L, R (or R1, R2…), A for all-in. */
+/** Stable colors and letters per chart option. */
 export function optionStyles(options: ChartOption[], spot: ChartSpot): OptionStyle[] {
   const sorted = sortOptions(options);
   const raises = sorted.filter((o) => o.kind === 'raise' && !isAllIn(o, spot));
   return sorted.map((o) => {
     const label = optionLabel(o, spot);
     if (o.kind === 'fold') return { key: o.key, label, short: 'F', color: FOLD_COLOR };
+    if (o.kind === 'check') return { key: o.key, label, short: 'X', color: '#4c84a8' };
     if (o.kind === 'call') return { key: o.key, label, short: spot.scenario === 'open' ? 'L' : 'C', color: CALL_COLOR };
     if (isAllIn(o, spot)) return { key: o.key, label, short: 'A', color: '#b061f0' };
     const i = raises.indexOf(o);

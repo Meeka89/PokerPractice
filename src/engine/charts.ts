@@ -6,13 +6,14 @@
 import { formatBB } from './money.ts';
 import { buildDrillHand, drillActionProblem, type DrillTable } from './drill.ts';
 import { BUILT_IN_PRESETS } from './hand.ts';
-import { UNITS_PER_BB } from './types.ts';
+import { UNITS_PER_BB, type HandAction } from './types.ts';
 import { preflopOrder } from './positions.ts';
 import { ALL_CLASSES, isHandClass, parseRange, type HandClass } from './range.ts';
-import type { Units } from './types.ts';
+import type { Blinds, Units } from './types.ts';
+import type { LegalOptions } from './replay.ts';
 
-export type Scenario = 'open' | 'vs-open' | 'vs-3bet';
-export const SCENARIOS: Scenario[] = ['open', 'vs-open', 'vs-3bet'];
+export const SCENARIOS = ['open', 'vs-open', 'vs-3bet', 'vs-limp', 'vs-iso'] as const;
+export type Scenario = typeof SCENARIOS[number];
 
 /** Everything a chart is keyed by. Sizes and depth are in units (1/100 BB). */
 export interface ChartSpot {
@@ -24,16 +25,17 @@ export interface ChartSpot {
   villainPosition: string | null;
   /** Effective stack depth the chart was built for. */
   depth: Units;
-  /** Open size faced (vs-open) or the hero's own open (vs-3bet). */
+  /** Open size faced (vs-open) or the hero's own open (vs-3bet). Null on a limp line. */
   openTo: Units | null;
-  /** 3-bet size faced (vs-3bet). */
+  /** 3-bet or isolation raise size faced (vs-3bet or vs-iso). */
   threeBetTo: Units | null;
 }
 
-export type OptionKind = 'fold' | 'call' | 'raise';
+export const OPTION_KINDS = ['fold', 'check', 'call', 'raise'] as const;
+export type OptionKind = typeof OPTION_KINDS[number];
 
 export interface ChartOption {
-  /** "fold", "call", or "raise:<to>". */
+  /** "fold", "check", "call", or "raise:<to>". */
   key: string;
   kind: OptionKind;
   /** Raise-to amount; null for fold and call. */
@@ -69,8 +71,6 @@ export interface ChartRevision {
   note: string;
 }
 
-export const DEPTH_TOLERANCE = 0.1;
-
 export function optionKey(kind: OptionKind, to: Units | null): string {
   return kind === 'raise' ? `raise:${to}` : kind;
 }
@@ -79,46 +79,57 @@ export function makeOption(kind: OptionKind, to: Units | null = null): ChartOpti
   return { key: optionKey(kind, kind === 'raise' ? to : null), kind, to: kind === 'raise' ? to : null };
 }
 
-export function isAllIn(option: ChartOption, spot: ChartSpot): boolean {
+export function stackAfterAnte(spot: ChartSpot, position: string | null): Units {
   const blinds = BUILT_IN_PRESETS.find((p) => p.settings.game.type === spot.gameType)?.settings.blinds;
-  const ante = spot.heroPosition === 'BB' && blinds?.anteType === 'bb' ? blinds.ante : 0;
-  return option.kind === 'raise' && option.to !== null && option.to >= Math.max(spot.depth - ante, UNITS_PER_BB);
+  const ante = position === 'BB' && blinds?.anteType === 'bb' ? blinds.ante : 0;
+  return Math.max(spot.depth - ante, UNITS_PER_BB);
+}
+
+export function isAllIn(option: ChartOption, spot: ChartSpot): boolean {
+  return option.kind === 'raise' && option.to !== null && option.to >= stackAfterAnte(spot, spot.heroPosition);
 }
 
 export function optionLabel(option: ChartOption, spot: ChartSpot): string {
   if (option.kind === 'fold') return 'Fold';
+  if (option.kind === 'check') return 'Check';
   if (option.kind === 'call') return spot.scenario === 'open' ? 'Limp' : 'Call';
   if (isAllIn(option, spot)) return `All-in (${formatBB(option.to ?? 0)})`;
-  const verb = spot.scenario === 'open' ? 'Raise' : spot.scenario === 'vs-open' ? '3-bet' : '4-bet';
+  const verb = { open: 'Raise', 'vs-open': '3-bet', 'vs-3bet': '4-bet', 'vs-limp': 'Iso-raise', 'vs-iso': 'Limp-reraise' }[spot.scenario];
   return `${verb} to ${formatBB(option.to ?? 0)}`;
 }
 
-/** Sorted: fold, call, then raises from small to large. */
+/** Sorted: fold or check, call, then raises from small to large. */
 export function sortOptions(options: ChartOption[]): ChartOption[] {
-  const rank = (o: ChartOption) => (o.kind === 'fold' ? -2 : o.kind === 'call' ? -1 : (o.to ?? 0));
+  const rank = (o: ChartOption) => (o.kind === 'raise' ? (o.to ?? 0) : o.kind === 'call' ? -1 : -2);
   return [...options].sort((a, b) => rank(a) - rank(b));
 }
 
 export function scenarioLabel(s: Scenario): string {
-  return s === 'open' ? 'Opening' : s === 'vs-open' ? 'Facing an open' : 'Facing a 3-bet';
+  return { open: 'Opening', 'vs-open': 'Facing an open', 'vs-3bet': 'Facing a 3-bet',
+    'vs-limp': 'Facing a limp', 'vs-iso': 'Facing a raise after limping' }[s];
 }
+
+export const isLimpLine = (scenario: Scenario) => scenario === 'vs-limp' || scenario === 'vs-iso';
+export const chartDefaultAction = (spot: ChartSpot): 'check' | 'fold' => spot.scenario === 'vs-limp' ? 'check' : 'fold';
 
 export function spotLabel(spot: ChartSpot): string {
   const game = `${spot.gameType === 'cash' ? 'Cash' : 'Tournament'} ${spot.tableSize}-max, ${formatBB(spot.depth)}`;
   const bb = (u: Units | null) => formatBB(u ?? 0);
   if (spot.scenario === 'open') return `${game} · ${spot.heroPosition} first in`;
   if (spot.scenario === 'vs-open') return `${game} · ${spot.heroPosition} vs ${spot.villainPosition} open to ${bb(spot.openTo)}`;
+  if (spot.scenario === 'vs-limp') return `${game} · ${spot.heroPosition} vs ${spot.villainPosition} limp`;
+  if (spot.scenario === 'vs-iso') return `${game} · ${spot.heroPosition} limped, ${spot.villainPosition} raised to ${bb(spot.threeBetTo)}`;
   return `${game} · ${spot.heroPosition} opened to ${bb(spot.openTo)}, ${spot.villainPosition} 3-bet to ${bb(spot.threeBetTo)}`;
 }
 
-/** Every class folds 100%. */
-export function allFold(): Record<HandClass, Frequencies> {
-  return Object.fromEntries(ALL_CLASSES.map((c) => [c, { fold: 100 }]));
+/** Initializes each hand to the passive action. */
+export function allFold(defaultAction: 'fold' | 'check' = 'fold'): Record<HandClass, Frequencies> {
+  return Object.fromEntries(ALL_CLASSES.map((c) => [c, { [defaultAction]: 100 }]));
 }
 
 /** Returns the frequency of every option for a class (0 for missing keys). */
 export function classFrequencies(chart: Chart, c: HandClass): Frequencies {
-  const f = chart.frequencies[c] ?? { fold: 100 };
+  const f = chart.frequencies[c] ?? { [chartDefaultAction(chart.spot)]: 100 };
   return Object.fromEntries(chart.options.map((o) => [o.key, f[o.key] ?? 0]));
 }
 
@@ -141,7 +152,17 @@ export function validateSpot(spot: ChartSpot): string[] {
     if (heroAt >= 0 && villainAt >= 0 && spot.scenario === 'vs-3bet' && villainAt < heroAt) errors.push('The 3-bettor must act after the hero');
     if (!spot.villainPosition) errors.push('Choose the opponent position');
     if (spot.villainPosition === spot.heroPosition) errors.push('The opponent must be a different position');
-    if (!Number.isInteger(spot.openTo) || (spot.openTo ?? 0) <= 100) errors.push('The open size must be more than 1 BB');
+    if (isLimpLine(spot.scenario)) {
+      const bigBlindActs = spot.scenario === 'vs-limp';
+      const sb = spot.tableSize === 2 ? 'BTN/SB' : 'SB';
+      if (spot.heroPosition !== (bigBlindActs ? 'BB' : sb) ||
+          spot.villainPosition !== (bigBlindActs ? sb : 'BB')) errors.push('A limp chart here uses the small blind and big blind');
+      if (spot.openTo !== null) errors.push('A limp chart has no open raise size');
+      if (bigBlindActs && spot.threeBetTo !== null) errors.push('Facing a limp has no isolation raise size');
+      if (!bigBlindActs && (!Number.isInteger(spot.threeBetTo) || (spot.threeBetTo ?? 0) < 200)) errors.push('The isolation raise must be at least 2 BB');
+    } else if (!Number.isInteger(spot.openTo) || (spot.openTo ?? 0) <= 100) {
+      errors.push('The open size must be more than 1 BB');
+    }
     if (spot.scenario === 'vs-3bet' && (!Number.isInteger(spot.threeBetTo) || (spot.threeBetTo ?? 0) <= (spot.openTo ?? 0))) {
       errors.push('The 3-bet size must be larger than the open');
     }
@@ -163,7 +184,8 @@ export function validateChart(chart: Chart): string[] {
   if (!chart.name.trim()) errors.push('Give the chart a name');
   const keys = chart.options.map((o) => o.key);
   if (new Set(keys).size !== keys.length) errors.push('Each action can appear only once');
-  if (!chart.options.some((o) => o.kind === 'fold')) errors.push('A chart needs a fold option');
+  const defaultAction = chartDefaultAction(chart.spot);
+  if (!chart.options.some((o) => o.kind === defaultAction)) errors.push(`A chart needs a ${defaultAction} option`);
   for (const o of chart.options) {
     if (o.key !== optionKey(o.kind, o.to)) errors.push(`Option ${o.key} does not match its action`);
     if (o.kind === 'raise' && (o.to ?? 0) > chart.spot.depth) {
@@ -191,27 +213,57 @@ export function validateChart(chart: Chart): string[] {
   return errors.slice(0, 20);
 }
 
-/** Builds frequencies from per-option range text; fold gets the remainder. */
+/** Builds frequencies from per-option range text. The default action gets the remainder. */
 export function frequenciesFromRanges(options: ChartOption[], ranges: Record<string, string>): Record<HandClass, Frequencies> {
-  const out = allFold();
+  const defaultAction = options.some((option) => option.kind === 'check') ? 'check' : 'fold';
+  const out = allFold(defaultAction);
   for (const [key, text] of Object.entries(ranges)) {
-    if (!options.some((o) => o.key === key) || key === 'fold') throw new Error(`Unknown option ${key}`);
+    if (!options.some((o) => o.key === key) || key === defaultAction) throw new Error(`Unknown option ${key}`);
     const { weights, errors } = parseRange(text);
     if (errors.length) throw new Error(errors.join('; '));
     for (const [c, w] of weights) {
       const f = out[c];
       f[key] = (f[key] ?? 0) + w;
-      f.fold -= w;
-      if (f.fold < 0) throw new Error(`${c} adds up to more than 100% (${key})`);
+      f[defaultAction] -= w;
+      if (f[defaultAction] < 0) throw new Error(`${c} adds up to more than 100% (${key})`);
     }
   }
-  for (const f of Object.values(out)) if (f.fold === 0) delete f.fold;
+  for (const f of Object.values(out)) if (f[defaultAction] === 0) delete f[defaultAction];
   return out;
 }
 
 /* ---------------- Matching a spot to a chart ---------------- */
 
-export type SpotQuery = Omit<ChartSpot, 'depth'> & { depth: Units | null };
+export type SpotQuery = Omit<ChartSpot, 'depth'> & {
+  depth: Units | null;
+  blinds?: Pick<Blinds, 'anteType' | 'ante' | 'sb'>;
+  /** Equal-start chart depth that produces this heads-up all-in pot after the BB ante. */
+  headsUpPushDepth?: Units;
+  headsUpAllInFaced?: boolean;
+  /** For other tables, distinguish a live raise from a raising player who is all-in. */
+  allInFaced?: boolean;
+};
+
+export function chartActionAmount(option: ChartOption, spot: ChartSpot, maxTo: Units | null, bb: Units = UNITS_PER_BB, depthDifference = 0): Units | null {
+  let to = option.to === null ? null : option.to * bb / UNITS_PER_BB;
+  if (to !== null && isAllIn(option, spot)) {
+    if (spot.gameType === 'tournament' && spot.tableSize === 2) to = maxTo;
+    else if (depthDifference) to = Math.round(to + depthDifference * bb / UNITS_PER_BB);
+  }
+  return to;
+}
+
+export function actionForChartOption(option: ChartOption, spot: ChartSpot, legal: LegalOptions, bb: Units = UNITS_PER_BB, depthDifference = 0): HandAction {
+  const to = chartActionAmount(option, spot, legal.maxTo, bb, depthDifference);
+  return { seat: legal.seat, type: option.kind, ...(to === null ? {} : { to }) };
+}
+
+export function rangeOptionForAction(chart: Chart, legal: LegalOptions, action: HandAction, bb?: Units, depthDifference?: Units): ChartOption | undefined {
+  return chart.options.find((option) => {
+    const actual = actionForChartOption(option, chart.spot, legal, bb, depthDifference);
+    return actual.type === action.type && actual.to === action.to;
+  });
+}
 
 export interface ChartMatch {
   chart: Chart;
@@ -219,42 +271,88 @@ export interface ChartMatch {
   depthDifference: Units | null;
 }
 
-/** Same key as the chart, with depth within ±10% of the chart's depth. */
-export function matchChart(charts: Chart[], q: SpotQuery): ChartMatch | null {
+/** Short-handed tournaments use the six-max positions that remain near the button. */
+export function referenceTableSizes(gameType: ChartSpot['gameType'], tableSize: number): number[] {
+  return gameType === 'tournament' && tableSize >= 3 && tableSize <= 5 ? [tableSize, 6] : [tableSize];
+}
+
+function hasAllIn(chart: Chart): boolean {
+  return facesShove(chart.spot) || chart.options.some((option) => isAllIn(option, chart.spot));
+}
+
+function facesShove(spot: ChartSpot): boolean {
+  return (spot.threeBetTo ?? spot.openTo) === stackAfterAnte(spot, spot.villainPosition);
+}
+
+function supportedBlinds(q: SpotQuery): boolean {
+  if (!q.blinds) return true;
+  if (q.gameType === 'cash') return q.blinds.ante === 0 && (q.tableSize !== 2 || q.blinds.sb === BUILT_IN_PRESETS[0].settings.blinds.sb);
+  const defaults = BUILT_IN_PRESETS.find((p) => p.settings.game.type === 'tournament')!.settings.blinds;
+  return q.blinds.sb === defaults.sb && q.blinds.anteType === defaults.anteType && q.blinds.ante === defaults.ante;
+}
+
+/** Closest compatible reference by absolute distance in BB. */
+export function matchChart(charts: Chart[], q: SpotQuery, applicable: (chart: Chart, depthDifference: Units) => boolean = () => true): ChartMatch | null {
+  if (q.depth === null || !Number.isFinite(q.depth) || q.depth <= 0 || !supportedBlinds(q)) return null;
   const candidates = charts.filter((c) => sameShape(c.spot, q));
-  let best: ChartMatch | null = null;
-  for (const chart of candidates) {
-    if (q.depth === null) continue;
-    const diff = q.depth - chart.spot.depth;
-    if (Math.abs(diff) > chart.spot.depth * DEPTH_TOLERANCE) continue;
-    if (!best || Math.abs(diff) < Math.abs(best.depthDifference ?? 0)) best = { chart, depthDifference: diff };
+  for (const size of referenceTableSizes(q.gameType, q.tableSize)) {
+    let best: ChartMatch | null = null;
+    for (const chart of candidates) {
+      if (chart.spot.tableSize !== size) continue;
+      const depth = hasAllIn(chart) ? q.headsUpPushDepth ?? q.depth : q.depth;
+      const diff = depth - chart.spot.depth;
+      const bestDistance = Math.abs(best?.depthDifference ?? Infinity);
+      const preferredTie = best && (chart.provenance.kind !== best.chart.provenance.kind
+        ? chart.provenance.kind === 'custom' : chart.spot.depth < best.chart.spot.depth);
+      if ((Math.abs(diff) < bestDistance || (Math.abs(diff) === bestDistance && preferredTie)) && applicable(chart, diff)) {
+        best = { chart, depthDifference: diff };
+      }
+    }
+    if (best) return best;
   }
-  return best;
+  return null;
 }
 
 function sameShape(s: ChartSpot, q: SpotQuery): boolean {
-  return s.gameType === q.gameType && s.tableSize === q.tableSize && s.heroPosition === q.heroPosition &&
-    s.scenario === q.scenario && s.villainPosition === q.villainPosition && s.openTo === q.openTo && s.threeBetTo === q.threeBetTo;
+  if (s.gameType !== q.gameType || s.heroPosition !== q.heroPosition ||
+      s.scenario !== q.scenario || s.villainPosition !== q.villainPosition) return false;
+  if (q.headsUpAllInFaced || q.allInFaced) {
+    if (!facesShove(s) || (s.threeBetTo !== null && s.openTo !== q.openTo)) return false;
+    if (q.headsUpAllInFaced) return true;
+    const faced = q.threeBetTo ?? q.openTo;
+    const ante = q.gameType === 'tournament' && q.villainPosition === 'BB' ? q.blinds?.ante ?? UNITS_PER_BB : 0;
+    // A multiway shove matches the actual effective stack after the raiser's ante.
+    return q.depth !== null && faced !== null && Math.abs(faced - (q.depth - ante)) < 1e-8;
+  }
+  if (q.allInFaced !== undefined && facesShove(s) !== q.allInFaced) return false;
+  return s.openTo === q.openTo && s.threeBetTo === q.threeBetTo;
 }
 
 /** Explains why no chart covers a spot, naming the nearest charts that differ. */
 export function uncoveredReason(charts: Chart[], q: SpotQuery): string {
   if (q.depth === null) return 'Stack depth is unknown, so no chart can be matched';
-  const sameSpot = charts.filter((c) => c.spot.gameType === q.gameType && c.spot.tableSize === q.tableSize &&
+  if (!Number.isFinite(q.depth) || q.depth <= 0) return 'Effective stack must be greater than 0 BB';
+  if (!supportedBlinds(q)) return q.gameType === 'tournament'
+    ? 'Tournament charts here use a 0.5 BB small blind and 1 BB big-blind ante'
+    : q.tableSize === 2 ? 'Heads-up cash charts here use a 0.4 BB small blind and no ante'
+    : 'Cash charts here assume there is no ante';
+  const sizesToCheck = referenceTableSizes(q.gameType, q.tableSize);
+  const references = charts.filter((c) => c.spot.gameType === q.gameType && sizesToCheck.includes(c.spot.tableSize));
+  if (!references.length) {
+    return `The library has no ${sizesToCheck.join('- or ')}-player ${q.gameType} chart`;
+  }
+  const sameSpot = references.filter((c) =>
     c.spot.heroPosition === q.heroPosition && c.spot.scenario === q.scenario && c.spot.villainPosition === q.villainPosition);
   if (!sameSpot.length) return 'No chart exists for these positions';
-  const sizes = sameSpot.filter((c) => c.spot.openTo === q.openTo && c.spot.threeBetTo === q.threeBetTo);
-  if (!sizes.length) {
-    const have = [...new Set(sameSpot.map((c) => spotSizes(c.spot)))].join('; ');
-    return `No chart for these raise sizes (charts exist for ${have})`;
-  }
-  const depths = [...new Set(sizes.map((c) => formatBB(c.spot.depth)))].join(', ');
-  return `No chart within ±10% of ${formatBB(q.depth)} (charts exist at ${depths})`;
+  const have = [...new Set(sameSpot.map((c) => spotSizes(c.spot)))].join('; ');
+  return `No chart for these raise sizes (charts exist for ${have})`;
 }
 
 function spotSizes(s: ChartSpot): string {
   if (s.scenario === 'vs-open') return `open to ${formatBB(s.openTo ?? 0)}`;
   if (s.scenario === 'vs-3bet') return `open ${formatBB(s.openTo ?? 0)}, 3-bet to ${formatBB(s.threeBetTo ?? 0)}`;
+  if (s.scenario === 'vs-iso') return `raise after a limp to ${formatBB(s.threeBetTo ?? 0)}`;
+  if (s.scenario === 'vs-limp') return 'limp';
   return 'opening';
 }
 
@@ -290,12 +388,12 @@ export function chosenLabel(chosen: ChosenAction, spot: ChartSpot): string {
   return optionLabel(makeOption(chosen.kind, chosen.to), spot);
 }
 
-export function gradeAction(chart: Chart, handClass: HandClass, chosen: ChosenAction): Grade {
+export function gradeAction(chart: Chart, handClass: HandClass, chosen: ChosenAction, appliedOption?: string | null): Grade {
   const freqs = classFrequencies(chart, handClass);
   const options = sortOptions(chart.options).map((o) => ({ key: o.key, label: optionLabel(o, chart.spot), frequency: freqs[o.key] ?? 0 }));
   const played = options.filter((o) => o.frequency > 0);
-  const key = optionKey(chosen.kind, chosen.kind === 'raise' ? chosen.to : null);
-  const chosenFrequency = freqs[key] ?? 0;
+  const key = appliedOption === undefined ? optionKey(chosen.kind, chosen.kind === 'raise' ? chosen.to : null) : appliedOption;
+  const chosenFrequency = key === null ? 0 : freqs[key] ?? 0;
   const label = chosenLabel(chosen, chart.spot);
   const raisesThisHand = chart.options.some((o) => o.kind === 'raise' && (freqs[o.key] ?? 0) > 0);
   const departure = chosenFrequency > 0 ? null : chosen.kind === 'raise' && raisesThisHand ? 'sizing' : 'action';

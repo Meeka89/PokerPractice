@@ -29,6 +29,7 @@ Choose 2–10 seats, move the button, select your seat, name opponents, and ente
 ## Keep a local hand library
 
 - Browse hands by played date with stakes or tournament details, hero position and cards, action count, decision marker, and status. Open a hand to replay or edit it.
+- **Copy hand** on the library row or replay puts a review prompt and the recorded hand history on your clipboard, including stacks, action sizes, the board, known cards, results, and notes.
 - Hands, settings presets, and save revisions persist in SQLite on the PC. Each save adds a revision. Deleting a hand hides it from the library and preserves its saved history.
 - Amounts use integer hundredths of a big blind. Older records stored in cents or chips are converted when loaded, with a note on hands that required rounding.
 - Launch from the Windows `start.cmd` file or with `npm start`. The app serves a desktop browser on localhost. The port and database location are configurable. A backup command takes a consistent SQLite snapshot while the app is running. [Launch, backup, and restore instructions](README.md)
@@ -45,9 +46,9 @@ Choose 2–10 seats, move the button, select your seat, name opponents, and ente
 
 ## Observed play
 
-- A grid of what you actually did preflop in logged hands, filtered by real or practice hands, game type, hero position, action faced, opponent, and depth.
-- Selecting a hand lists each decision, with links to the hand, the matching reference chart, and a drill. Decisions without recorded hero cards are listed separately.
-- It never changes or grades against the reference charts.
+- See VPIP, PFR, 3-bet, fold-to-3-bet, and flop c-bet for real hands, fresh practice deals, or targeted practice. Filter by game, position, effective depth, and date. Open any rate to inspect the counted and missed opportunities in replay.
+- See how often you folded in the big blind against button opens, compared with the current chart's fold mix for your cards. Open the comparison to inspect the decisions, coverage gaps, and a drill for hands you folded.
+- Filter the preflop hand grid by action faced and opponent. Each cell lists the recorded decisions with replay, chart, and drill links. Decisions without recorded hero cards appear below the grid.
 
 ## Preflop drills
 
@@ -64,4 +65,25 @@ Choose 2–10 seats, move the button, select your seat, name opponents, and ente
 - **Start a drill:** compare hands played and departures for each chart across all its revisions. Use **Start random drill** to pick a playable chart at random.
 - **Random departure drill:** practice a random unreviewed departure with its original cards and the current chart. A supported retry archives the departure you retried. Use **Next random departure** to keep working through the queue.
 
-Simulated opponents, real-hand leak analysis, historical drill trends, and ICM review are planned in later milestones. [Project roadmap](roadmap.md)
+## Play against simulated opponents
+
+- **Three ways to start:** a fresh deal (game, table size, your position, stacks), a chart spot, or **Practice from here** on any replay step where you act. A practice copy of a logged decision keeps everything before it as recorded, including your cards and the board so far, and deals the rest again.
+- **Random Cash and Random Tournament:** each deal picks 2–6 players, your position, and a stack for every seat. Cash stacks run from 40 to 150 BB and tournament stacks from 5 to 35 BB. Use a random mix of opponent profiles or choose one type for every seat. Deal another random table from the result screen.
+- **Opponent types:** choose all Regular, all Unknown, or all Rookie, or (for logged hands) the types recorded for each seat. Mark each opponent seat's type in the hand editor; it defaults to Unknown.
+- **Heads-up preflop:** at two-player tables, the opponent uses the matching mixed cash ranges near 100 BB, tournament push/fold ranges at 5–10 BB, or tournament limp, min-raise and shove lines at 15, 20 and 25 BB. Play offers a toggle to use the selected profile for every decision. Replays name the chart revision when its action appears.
+- **7-max tournament preflop:** browse or drill 5, 10, 15, 20, 25, 35, 50 and 100 BB at every position, including LJ. Seven-handed custom play uses matching charts for opponent actions and their revisions appear in replay.
+- **Playing:**
+  - Opponents act automatically and their cards stay hidden until showdown.
+  - You act with buttons or keys (F, X, C, R/B), and enter raise and bet sizes in BB with a confirm step.
+  - Pot, amount to call, and effective stack are always shown.
+  - After you act, see your action’s reference frequency and alternatives. A matching preflop chart supplies its exact frequencies and sizes. Other decisions use the Regular practice model’s tendencies. Saved practice hands retain the feedback street by street.
+- **When the hand ends:** you see who won each pot, every shown hand, and your net result in BB. The hand is saved as a practice hand linked to where it started. You can play the same spot again against another type with one click.
+- **Opponents page:** view and edit each type's assumptions, including opening ranges by position (with a grid preview), 3-bet and call ranges, fold to 3-bet, 4-bet, c-bet, bet size, and bet, continue, and raise rates by hand strength. Every save is a revision, and each practice hand records the revision it was played against.
+
+## Showdowns and results
+
+- Replays award every pot at showdown (side pots and split pots included), name the winning hands, and show each seat's net result.
+- When a live hand or the board was not recorded, the winner is left unknown and the replay says why.
+- The library shows practice hands with the opponent types faced and your result.
+
+Real-hand leak analysis, historical drill trends, and ICM review are planned in later milestones. [Project roadmap](roadmap.md)

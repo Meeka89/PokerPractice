@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  allFold, classFrequencies, makeOption, mixedClasses, optionLabel, scenarioLabel, sortOptions, spotLabel, validateChart, validateSpot,
+  SCENARIOS, allFold, chartDefaultAction, classFrequencies, isLimpLine, makeOption, mixedClasses, optionLabel, scenarioLabel, sortOptions, spotLabel, stackAfterAnte, validateChart, validateSpot,
   type Chart, type ChartOption, type ChartRevision, type ChartSpot, type Frequencies, type Scenario,
 } from '../engine/charts.ts';
 import { buildDrillHand } from '../engine/drill.ts';
 import { bbNumber, formatBB, parseBigBlinds } from '../engine/money.ts';
 import { preflopOrder } from '../engine/positions.ts';
 import { ALL_CLASSES, parseRange, type HandClass } from '../engine/range.ts';
-import { STARTER_NOTE } from '../engine/starterCharts.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
-import { ProvenanceBadge } from './ChartsPage.tsx';
+import { ChartSwitcher } from './ChartSwitcher.tsx';
+import { groupCharts, ProvenanceBadge } from './ChartsPage.tsx';
 import { Legend, RangeGrid, comboShares, mixBackground, mixText, optionStyles } from './components/RangeGrid.tsx';
+
+const DISCARD_CHART_CHANGES = 'Discard unsaved chart changes?';
 
 function hashParams(): URLSearchParams {
   return new URLSearchParams(location.hash.split('?')[1] ?? '');
@@ -20,13 +22,16 @@ function hashParams(): URLSearchParams {
 function defaultRaise(spot: ChartSpot): number {
   const round = (u: number) => Math.min(spot.depth, Math.round(u / 50) * 50);
   if (spot.scenario === 'open') return round(spot.gameType === 'cash' ? 250 : 200);
+  if (spot.scenario === 'vs-limp') return round(350);
   if (spot.scenario === 'vs-open') return round((spot.openTo ?? 250) * 3.2);
   return round((spot.threeBetTo ?? 800) * 2.4);
 }
 
 function newChart(spot: ChartSpot): Chart {
   const now = new Date().toISOString();
-  const options = [makeOption('fold'), makeOption('call')];
+  const defaultAction = chartDefaultAction(spot);
+  const options = [makeOption(defaultAction)];
+  if (defaultAction === 'fold') options.push(makeOption('call'));
   if (validateSpot(spot).length === 0) {
     try {
       const { legal } = buildDrillHand(spot, ['As', 'Kd']);
@@ -45,7 +50,7 @@ function newChart(spot: ChartSpot): Chart {
     spot,
     provenance: { kind: 'custom', note: 'Written by you.' },
     options,
-    frequencies: allFold(),
+    frequencies: allFold(defaultAction),
     createdAt: now,
     updatedAt: now,
   };
@@ -56,7 +61,25 @@ function compact(f: Frequencies): Frequencies {
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v > 0));
 }
 
-export function ChartEditor({ chartId }: { chartId: string }) {
+export function ChartEditorPage({ chartId, routeKey }: { chartId: string; routeKey: string }) {
+  const [charts, setCharts] = useState<ChartRevision[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.listCharts().then((listed) => {
+      if (!cancelled) setCharts(listed);
+    }, () => { /* Charts are still reachable through the library link. */ });
+    return () => { cancelled = true; };
+  }, []);
+  const groups = useMemo(() => groupCharts(charts), [charts]);
+  function updateChart(saved: ChartRevision) {
+    setCharts((current) => current.some(({ chart }) => chart.id === saved.chart.id)
+      ? current.map((entry) => entry.chart.id === saved.chart.id ? saved : entry)
+      : [...current, saved]);
+  }
+  return <ChartEditor key={routeKey} chartId={chartId} groups={groups} onSave={updateChart} />;
+}
+
+function ChartEditor({ chartId, groups, onSave }: { chartId: string; groups: ReturnType<typeof groupCharts>; onSave: (saved: ChartRevision) => void }) {
   const isNew = chartId.startsWith('new');
   const [base, setBase] = useState<ChartRevision | null>(null);
   const [draft, setDraft] = useState<Chart | null>(null);
@@ -72,7 +95,7 @@ export function ChartEditor({ chartId }: { chartId: string }) {
   const [rangeText, setRangeText] = useState('');
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [newRaise, setNewRaise] = useState('');
-  const savedRoute = useRef(false);
+  const allowLeaving = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,12 +110,14 @@ export function ChartEditor({ chartId }: { chartId: string }) {
             if (cancelled) return;
             setDraft({ ...copy, name: `${src.chart.name} (copy)`, options: src.chart.options, frequencies: structuredClone(src.chart.frequencies),
               provenance: { kind: 'custom', note: `Copied from "${src.chart.name}" revision ${src.revision}. ${src.chart.provenance.note}` } });
+            setMix({ [chartDefaultAction(src.chart.spot)]: 100 });
           } else {
             const spotParam = params.get('spot');
             const spot: ChartSpot = spotParam ? JSON.parse(decodeURIComponent(spotParam)) : {
               gameType: 'cash', tableSize: 6, heroPosition: 'BTN', scenario: 'open', villainPosition: null, depth: 10000, openTo: null, threeBetTo: null,
             };
             setDraft(newChart(spot));
+            setMix({ [chartDefaultAction(spot)]: 100 });
           }
           setDirty(true);
         } else {
@@ -100,6 +125,7 @@ export function ChartEditor({ chartId }: { chartId: string }) {
           if (cancelled) return;
           setBase(rev);
           setDraft(rev.chart);
+          setMix({ [chartDefaultAction(rev.chart.spot)]: 100 });
           setRevisions(revs);
           const highlight = hashParams().get('hand');
           if (highlight) {
@@ -120,8 +146,8 @@ export function ChartEditor({ chartId }: { chartId: string }) {
     if (!dirty) return;
     const editorUrl = location.href;
     const leave = (event: Event) => {
-      if (savedRoute.current || location.href === editorUrl) return;
-      if (!confirm('Discard unsaved chart changes?')) {
+      if (allowLeaving.current || location.href === editorUrl) return;
+      if (!confirm(DISCARD_CHART_CHANGES)) {
         event.preventDefault();
         history.replaceState(null, '', editorUrl);
       }
@@ -144,12 +170,13 @@ export function ChartEditor({ chartId }: { chartId: string }) {
   if (!draft || !shown) return <p>Loading…</p>;
 
   const readOnly = viewing !== null;
+  const defaultAction = chartDefaultAction(draft.spot);
   const edit = (fn: (c: Chart) => void) => {
     setDraft((prev) => {
       const next = structuredClone(prev as Chart);
       fn(next);
       if (next.provenance.kind === 'starter') {
-        next.provenance = { kind: 'custom', note: `Edited by you from the illustrative starter range (revision ${base?.revision ?? 1}). ${STARTER_NOTE}` };
+        next.provenance = { kind: 'custom', note: `Edited by you from the illustrative starter range (revision ${base?.revision ?? 1}). ${next.provenance.note}` };
       }
       return next;
     });
@@ -193,32 +220,50 @@ export function ChartEditor({ chartId }: { chartId: string }) {
     setNewRaise('');
   };
   const removeOption = (o: ChartOption) => {
-    if (!confirm(`Remove "${optionLabel(o, draft.spot)}"? Its frequency moves to fold for every hand.`)) return;
+    if (!confirm(`Remove "${optionLabel(o, draft.spot)}"? Its frequency moves to ${defaultAction} for every hand.`)) return;
     edit((c) => {
       c.options = c.options.filter((x) => x.key !== o.key);
       for (const h of ALL_CLASSES) {
         const f = c.frequencies[h];
         const moved = f[o.key] ?? 0;
         delete f[o.key];
-        if (moved) f.fold = (f.fold ?? 0) + moved;
+        if (moved) f[defaultAction] = (f[defaultAction] ?? 0) + moved;
       }
     });
-    setMix({ fold: 100 });
+    setMix({ [defaultAction]: 100 });
+  };
+
+  const changeSpot = (spot: ChartSpot) => {
+    const nextDefault = chartDefaultAction(spot);
+    if (nextDefault !== defaultAction) setMix({ [nextDefault]: 100 });
+    edit((c) => {
+      c.spot = spot;
+      if (nextDefault === defaultAction) return;
+      const replaced = nextDefault === 'check' ? ['fold', 'call'] : ['check'];
+      c.options = [makeOption(nextDefault), ...c.options.filter((o) => !replaced.includes(o.key))];
+      for (const frequency of Object.values(c.frequencies)) {
+        for (const key of replaced) {
+          frequency[nextDefault] = (frequency[nextDefault] ?? 0) + (frequency[key] ?? 0);
+          delete frequency[key];
+        }
+      }
+    });
   };
 
   const save = async () => {
     if (problems.length) return setStatus(`Fix before saving: ${problems[0]}`);
     try {
       const saved = await api.saveChart(draft, note.trim() || 'Edited', base?.revision ?? null);
-      savedRoute.current = true;
+      allowLeaving.current = true;
       setBase(saved);
       setDraft(saved.chart);
+      onSave(saved);
       setDirty(false);
       setNote('');
       setStatus(`Saved revision ${saved.revision}`);
       setRevisions(await api.chartRevisions(saved.chart.id));
       if (isNew) navigate(`/charts/${saved.chart.id}`, true);
-      savedRoute.current = false;
+      allowLeaving.current = false;
     } catch (e) {
       setStatus(`Save failed: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -249,6 +294,18 @@ export function ChartEditor({ chartId }: { chartId: string }) {
             <button type="button" onClick={() => navigate(drillUrl('all'))}>Drill all hands</button>
             <button type="button" onClick={() => navigate(drillUrl('mixed'))} disabled={!mixed.length}>Drill mixed hands ({mixed.length})</button>
           </>
+        )}
+      </div>
+      <div className="toolbar chart-navigation">
+        <a href="#/charts">Back to charts</a>
+        {!isNew && groups.length > 0 && (
+          <ChartSwitcher current={draft} groups={groups} onPick={(id) => {
+            if (id === draft.id) return true;
+            if (dirty && !confirm(DISCARD_CHART_CHANGES)) return false;
+            allowLeaving.current = true;
+            navigate(`/charts/${id}`);
+            return true;
+          }} />
         )}
       </div>
       <p className="muted">{spotLabel(draft.spot)} · {draft.provenance.note}</p>
@@ -313,9 +370,9 @@ export function ChartEditor({ chartId }: { chartId: string }) {
                 })}
                 <div className={mixValid ? 'muted small' : 'field-error'}>Total {mixTotal}%{mixValid ? '' : ' — must be 100%'}
                   {' '}<button type="button" className="quick" onClick={() => setMix((m) => {
-                    const rest = Object.entries(m).filter(([k]) => k !== 'fold').reduce((a, [, v]) => a + v, 0);
-                    return { ...m, fold: Math.max(0, 100 - rest) };
-                  })}>Put the rest in fold</button>
+                    const rest = Object.entries(m).filter(([k]) => k !== defaultAction).reduce((a, [, v]) => a + v, 0);
+                    return { ...m, [defaultAction]: Math.max(0, 100 - rest) };
+                  })}>Put the rest in {defaultAction}</button>
                 </div>
               </div>
               {mode === 'select' && (
@@ -366,11 +423,11 @@ export function ChartEditor({ chartId }: { chartId: string }) {
                 {sortOptions(draft.options).map((o) => (
                   <li key={o.key}>
                     {optionLabel(o, draft.spot)}
-                    {o.kind !== 'fold' && <button type="button" className="quick" onClick={() => removeOption(o)}>Remove</button>}
+                    {o.kind !== defaultAction && <button type="button" className="quick" onClick={() => removeOption(o)}>Remove</button>}
                   </li>
                 ))}
               </ul>
-              {!draft.options.some((o) => o.kind === 'call') && (
+              {defaultAction !== 'check' && !draft.options.some((o) => o.kind === 'call') && (
                 <button type="button" className="quick" onClick={() => edit((c) => void c.options.push(makeOption('call')))}>
                   Add {draft.spot.scenario === 'open' ? 'limp' : 'call'}
                 </button>
@@ -381,12 +438,14 @@ export function ChartEditor({ chartId }: { chartId: string }) {
                     onKeyDown={(e) => e.key === 'Enter' && addRaise()} /> BB
                 </label>
                 <button type="button" onClick={addRaise}>Add</button>
-                <button type="button" className="quick" onClick={() => setNewRaise(bbNumber(draft.spot.depth))}>All-in ({formatBB(draft.spot.depth)})</button>
+                <button type="button" className="quick" onClick={() => setNewRaise(bbNumber(stackAfterAnte(draft.spot, draft.spot.heroPosition)))}>
+                  All-in ({formatBB(stackAfterAnte(draft.spot, draft.spot.heroPosition))})
+                </button>
               </div>
             </section>
           )}
 
-          {isNew && <SpotForm spot={draft.spot} onChange={(spot) => edit((c) => void (c.spot = spot))} />}
+          {isNew && <SpotForm spot={draft.spot} onChange={changeSpot} />}
 
           <section className="panel">
             <h2>Save</h2>
@@ -436,19 +495,24 @@ export function ChartEditor({ chartId }: { chartId: string }) {
 function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot) => void }) {
   const order = preflopOrder(spot.tableSize);
   const bbField = (label: string, value: number | null, set: (u: number | null) => void) => (
-    <label>{label}
+    <label key={label}>{label}
       <input defaultValue={value === null ? '' : bbNumber(value)} onBlur={(e) => {
         const r = parseBigBlinds(e.target.value);
         set(r.ok ? r.units : null);
       }} />
     </label>
   );
-  const setScenario = (scenario: Scenario) => onChange({
-    ...spot, scenario,
-    villainPosition: scenario === 'open' ? null : spot.villainPosition,
-    openTo: scenario === 'open' ? null : spot.openTo ?? (spot.gameType === 'cash' ? 250 : 200),
-    threeBetTo: scenario === 'vs-3bet' ? spot.threeBetTo ?? 800 : null,
-  });
+  const setScenario = (scenario: Scenario) => {
+    const limp = isLimpLine(scenario);
+    const sb = spot.tableSize === 2 ? 'BTN/SB' : 'SB';
+    onChange({
+      ...spot, scenario,
+      heroPosition: limp ? scenario === 'vs-limp' ? 'BB' : sb : spot.heroPosition,
+      villainPosition: scenario === 'open' ? null : limp ? scenario === 'vs-limp' ? sb : 'BB' : spot.villainPosition,
+      openTo: scenario === 'open' || limp ? null : spot.openTo ?? (spot.gameType === 'cash' ? 250 : 200),
+      threeBetTo: scenario === 'vs-iso' ? 350 : scenario === 'vs-3bet' ? spot.threeBetTo ?? 800 : null,
+    });
+  };
   return (
     <section className="panel">
       <h2>Spot</h2>
@@ -459,13 +523,20 @@ function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot
           </select>
         </label>
         <label>Players
-          <select value={spot.tableSize} onChange={(e) => onChange({ ...spot, tableSize: Number(e.target.value) })}>
+          <select value={spot.tableSize} onChange={(e) => {
+            const tableSize = Number(e.target.value);
+            if (isLimpLine(spot.scenario)) {
+              const sb = tableSize === 2 ? 'BTN/SB' : 'SB';
+              const heroIsBB = spot.scenario === 'vs-limp';
+              onChange({ ...spot, tableSize, heroPosition: heroIsBB ? 'BB' : sb, villainPosition: heroIsBB ? sb : 'BB' });
+            } else onChange({ ...spot, tableSize });
+          }}>
             {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
         <label>Situation
           <select value={spot.scenario} onChange={(e) => setScenario(e.target.value as Scenario)}>
-            {(['open', 'vs-open', 'vs-3bet'] as Scenario[]).map((s) => <option key={s} value={s}>{scenarioLabel(s)}</option>)}
+            {SCENARIOS.map((s) => <option key={s} value={s}>{scenarioLabel(s)}</option>)}
           </select>
         </label>
         <label>Hero
@@ -474,7 +545,7 @@ function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot
           </select>
         </label>
         {spot.scenario !== 'open' && (
-          <label>{spot.scenario === 'vs-open' ? 'Opener' : '3-bettor'}
+          <label>{isLimpLine(spot.scenario) ? 'Opponent' : spot.scenario === 'vs-open' ? 'Opener' : '3-bettor'}
             <select value={spot.villainPosition ?? ''} onChange={(e) => onChange({ ...spot, villainPosition: e.target.value || null })}>
               <option value="">Choose…</option>
               {order.filter((p) => p !== spot.heroPosition).map((p) => <option key={p} value={p}>{p}</option>)}
@@ -482,8 +553,9 @@ function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot
           </label>
         )}
         {bbField('Stack depth (BB)', spot.depth, (u) => onChange({ ...spot, depth: u ?? 0 }))}
-        {spot.scenario !== 'open' && bbField(spot.scenario === 'vs-open' ? 'Open to (BB)' : 'Hero opened to (BB)', spot.openTo, (u) => onChange({ ...spot, openTo: u }))}
+        {(spot.scenario === 'vs-open' || spot.scenario === 'vs-3bet') && bbField(spot.scenario === 'vs-open' ? 'Open to (BB)' : 'Hero opened to (BB)', spot.openTo, (u) => onChange({ ...spot, openTo: u }))}
         {spot.scenario === 'vs-3bet' && bbField('3-bet to (BB)', spot.threeBetTo, (u) => onChange({ ...spot, threeBetTo: u }))}
+        {spot.scenario === 'vs-iso' && bbField('Iso-raise to (BB)', spot.threeBetTo, (u) => onChange({ ...spot, threeBetTo: u }))}
       </div>
       <p className="muted small">{spotLabel(spot)}</p>
     </section>

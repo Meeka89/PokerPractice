@@ -14,10 +14,11 @@ const v1Cash = {
   decisionPoint: null,
 };
 
-describe('format 1 → 2 migration', () => {
+describe('format 1 → 3 migration', () => {
   it('converts a cash hand from cents to big blinds and keeps the stakes', () => {
     const h = migrateHand(v1Cash);
-    expect(h.formatVersion).toBe(2);
+    expect(h.formatVersion).toBe(3);
+    expect(h.seats.every((s) => s.type === 'unknown')).toBe(true);
     expect(h.settings.game).toEqual({ type: 'cash', stakes: { sb: 2, bb: 5 } });
     expect(h.settings.blinds).toEqual({ sb: 40, bb: 100, ante: 0, anteType: 'none' });
     expect(h.seats[0].stack).toBe(10000);

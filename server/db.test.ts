@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BUILT_IN_PRESETS, newHand } from '../src/engine/hand.ts';
+import { HYPER_DEFAULTS } from '../src/engine/tournament.ts';
+import { tournamentBankroll } from '../src/engine/tournamentBankroll.ts';
 import { Store } from './db.ts';
 
 const dirs: string[] = [];
@@ -28,11 +30,16 @@ describe('Store', () => {
       store.savePreset({ id: 'hyper-preset', name: 'Hyper', settings, builtIn: false });
       const chartId = 'starter-cash-btn-vs-co';
       const original = store.getChart(chartId)!;
-      const result = { chartId, chartRevision: 1, cards: ['Ah', 'Jd'] as [string, string], seed: 1, dealMode: 'all' as const, retryOf: null };
+      const result = { chartId, chartRevision: original.revision, cards: ['Ah', 'Jd'] as [string, string], seed: 1, dealMode: 'all' as const, retryOf: null };
       store.recordDrillResult({ ...result, action: { kind: 'fold', to: null } }, 'departure');
       const archived = store.setAttemptArchived('departure', true);
       store.recordDrillResult({ ...result, action: { kind: 'call', to: null } }, 'supported');
-      store.saveChart({ ...original.chart, name: 'Updated BTN vs CO' }, 'Updated name', 1);
+      const updatedChart = store.saveChart({ ...original.chart, name: 'Updated BTN vs CO' }, 'Updated name', original.revision);
+      const opponent = store.getProfile('rookie')!;
+      const updatedOpponent = store.saveProfile({
+        ...opponent.profile, assumptions: { ...opponent.profile.assumptions, limpPct: 30 },
+      }, 'Wider limp range', opponent.revision);
+      store.saveTournamentBankroll({ opening: 15000, targetBuyIns: 50 });
       execFileSync(process.execPath, [fileURLToPath(new URL('./backup.ts', import.meta.url)), target],
         { env: { ...process.env, POKER_DATA_FILE: file } });
       store.deleteHand(hand.id);
@@ -41,18 +48,38 @@ describe('Store', () => {
         expect(restored.getHand(hand.id)).toMatchObject({ revision: 2, hand: { label: 'second save' } });
         expect(restored.handRevisions(hand.id)).toHaveLength(2);
         expect(restored.listPresets()[0].settings).toEqual(settings);
-        expect(restored.getChart(chartId)).toMatchObject({ revision: 2, chart: { name: 'Updated BTN vs CO' } });
-        expect(restored.getChart(chartId, 1)).toEqual(original);
+        expect(restored.getChart(chartId)).toEqual(updatedChart);
+        expect(restored.getChart(chartId, original.revision)).toEqual(original);
+        expect(restored.getProfile('rookie')).toEqual(updatedOpponent);
+        expect(restored.getProfile('rookie', 1)).toEqual(opponent);
+        expect(restored.getTournamentBankroll()).toEqual({ opening: 15000, targetBuyIns: 50 });
         expect(restored.getAttempt('departure')).toMatchObject({
-          chartRevision: 1, archivedAt: archived?.archivedAt, grade: { departure: 'action' },
+          chartRevision: original.revision, archivedAt: archived?.archivedAt, grade: { departure: 'action' },
         });
-        expect(restored.drillCounts()).toMatchObject([{ chartId, chartRevision: 1, actionKey: 'call', count: 1 }]);
+        expect(restored.drillCounts()).toMatchObject([{ chartId, chartRevision: original.revision, actionKey: 'call', count: 1 }]);
       } finally {
         restored.close();
       }
     } finally {
       store.close();
     }
+  });
+
+  it('counts a retried tournament start as one bankroll entry after reopening the file', () => {
+    const file = tempFile();
+    const settings = { opening: 10000, targetBuyIns: 40 };
+    const store = new Store(file);
+    try {
+      store.saveTournamentBankroll(settings);
+      const original = store.startTournament('bankroll-entry', HYPER_DEFAULTS);
+      expect(store.startTournament('bankroll-entry', HYPER_DEFAULTS)).toEqual(original);
+    } finally { store.close(); }
+    const reopened = new Store(file);
+    try {
+      expect(reopened.getTournamentBankroll()).toEqual(settings);
+      expect(reopened.listTournaments()).toHaveLength(1);
+      expect(tournamentBankroll(reopened.listTournaments(), reopened.getTournamentBankroll())).toMatchObject({ spent: 200n });
+    } finally { reopened.close(); }
   });
 
   it('persists hands, revisions, and presets across reopen', () => {
@@ -67,7 +94,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(6);
+    expect(store.schemaVersion()).toBe(18);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);
@@ -79,5 +106,24 @@ describe('Store', () => {
     expect(store.getHand('hand-1')).toBeNull();
     expect(store.handRevisions('hand-1').length).toBe(2); // history kept
     store.close();
+  });
+
+  it('upgrades the current opponent policy while retaining an edited historical revision', () => {
+    const file = tempFile();
+    const store = new Store(file);
+    const revision = store.getProfile('rookie')!;
+    const profile = { ...revision.profile, policyVersion: undefined,
+      assumptions: { ...revision.profile.assumptions, limpPct: 28 } };
+    const data = JSON.stringify(profile);
+    store.db.prepare('UPDATE opponent_profiles SET data = ? WHERE id = ?').run(data, 'rookie');
+    store.db.prepare('UPDATE opponent_profile_revisions SET data = ? WHERE profile_id = ? AND revision = 1').run(data, 'rookie');
+    store.db.prepare('DELETE FROM schema_migrations WHERE version = 18').run();
+    store.close();
+    const reopened = new Store(file);
+    try {
+      expect(reopened.getProfile('rookie')).toMatchObject({ revision: 2, profile: { policyVersion: 2, assumptions: { limpPct: 28 } } });
+      expect(reopened.getProfile('rookie', 1)?.profile).toEqual(JSON.parse(data));
+      expect(reopened.getProfile('regular')?.revision).toBe(1);
+    } finally { reopened.close(); }
   });
 });
