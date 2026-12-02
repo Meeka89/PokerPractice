@@ -185,7 +185,7 @@ export function DrillHistory() {
                     <td className="nowrap">{a.cards.map(cardLabel).join(' ')} <span className="muted">({a.handClass})</span></td>
                     <td>{a.grade.chosenLabel}</td>
                     <td>{a.grade.options.filter((o) => o.frequency > 0).map((o) => `${o.label} ${o.frequency}%`).join(', ')}</td>
-                    <td className="status-invalid">{a.grade.departure === 'sizing' ? 'Sizing' : 'Action'}</td>
+                    <td className={a.grade.departure === 'sizing' ? 'status-partial' : 'status-invalid'}>{a.grade.departure === 'sizing' ? 'Sizing' : 'Action'}</td>
                     <td className="row-buttons">
                       {now && <button type="button" onClick={() => navigate(departureDrillPath(a))}>Retry</button>}
                       <button type="button" disabled={pendingArchive !== null} onClick={() => setArchived(a.id, !a.archivedAt)}>

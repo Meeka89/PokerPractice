@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { formatBB } from '../../engine/money.ts';
+import { seatAfter } from '../../engine/positions.ts';
 import type { Pot, TableState } from '../../engine/replay.ts';
 import type { GameSettings, MaybeCard } from '../../engine/types.ts';
 import { AnimationSpeedControl, TableCard, tablePlaces, useAnimationRate, useTableMotion } from './TableMotion.tsx';
@@ -8,6 +9,7 @@ interface Props {
   state: TableState;
   settings: GameSettings;
   buttonSeat: number;
+  deadButton?: boolean;
   heroSeat: number;
   board: MaybeCard[];
   boardVisible: number;
@@ -17,17 +19,21 @@ interface Props {
   potTotal: number;
   motion?: { id: string; step: number };
   awards?: Record<number, number> | null;
+  /** Converts the hand's seat to the seat shown at the table, such as a tournament table's physical seat. */
+  seatNumber?: (seat: number) => number;
 }
 
 /** Dark felt table. The hero sits at the bottom; positions are always labeled. */
-export function Table({ state, settings, buttonSeat, heroSeat, board, boardVisible, holeCards, revealOpponents, pots, potTotal,
-  motion, awards = null }: Props) {
+export function Table({ state, settings, buttonSeat, deadButton, heroSeat, board, boardVisible, holeCards, revealOpponents, pots, potTotal,
+  motion, awards = null, seatNumber = (seat) => seat }: Props) {
   const size = state.seats.length;
   const bb = settings.blinds.bb;
   const money = (u: number) => formatBB(u, bb);
   const root = useRef<HTMLDivElement>(null);
   const places = tablePlaces(size, heroSeat);
-  const dealer = places[buttonSeat].dealer;
+  const anchor = places[buttonSeat].dealer;
+  const next = places[seatAfter(buttonSeat, 1, size)].dealer;
+  const dealer = deadButton ? { x: (anchor.x + next.x) / 2, y: (anchor.y + next.y) / 2 } : anchor;
   const rate = useAnimationRate();
   useTableMotion(root, motion ? { ...motion, state, button: buttonSeat, places, awards } : undefined);
   return (
@@ -35,7 +41,8 @@ export function Table({ state, settings, buttonSeat, heroSeat, board, boardVisib
       {motion && <div className="felt-controls"><AnimationSpeedControl /></div>}
       <div className="felt" ref={root}>
         {motion && <span className="table-deck" aria-hidden="true" />}
-        <span className="dealer table-dealer" title="Dealer button" aria-label={`Dealer button at seat ${buttonSeat}`}
+        <span className="dealer table-dealer" title={deadButton ? 'Dead button' : 'Dealer button'}
+          aria-label={deadButton ? 'Dead button at a vacant seat' : `Dealer button at seat ${seatNumber(buttonSeat)}`}
           style={{ left: `${dealer.x}%`, top: `${dealer.y}%`, transitionDuration: motion && rate ? `${220 / rate}ms` : '0ms' }}>D</span>
         <div className="felt-center">
           <div className="board" aria-label="Board">

@@ -12,13 +12,16 @@ export function isTournamentBankrollSettings(value: unknown): value is Tournamen
     (targetBuyIns === null || (typeof targetBuyIns === 'number' && Number.isSafeInteger(targetBuyIns) && targetBuyIns > 0));
 }
 
-export function tournamentBankroll(entries: Pick<TournamentSummary, 'buyIn' | 'finish'>[], settings: TournamentBankrollSettings) {
+export function tournamentBankroll(entries: Pick<TournamentSummary, 'buyIn' | 'finish' | 'entryStatus'>[], settings: TournamentBankrollSettings) {
   let spent = 0n;
   let completedBuyIns = 0n;
   let prizes = 0n;
   let finished = 0;
   let cashed = 0;
+  let entered = 0;
   for (const entry of entries) {
+    if (entry.entryStatus === 'waiting' || entry.entryStatus === 'missed') continue;
+    entered++;
     const buyIn = BigInt(entry.buyIn);
     spent += buyIn;
     if (entry.finish) {
@@ -30,6 +33,6 @@ export function tournamentBankroll(entries: Pick<TournamentSummary, 'buyIn' | 'f
   }
   const profit = prizes - completedBuyIns;
   const balance = settings.opening === null ? null : BigInt(settings.opening) - spent + prizes;
-  return { spent, prizes, profit, balance, finished, cashed, active: entries.length - finished,
+  return { spent, prizes, profit, balance, finished, cashed, active: entered - finished,
     activeBuyIns: spent - completedBuyIns, roi: completedBuyIns === 0n ? null : Number(profit) / Number(completedBuyIns) };
 }

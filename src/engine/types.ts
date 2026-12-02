@@ -5,6 +5,11 @@
  * Tournament event hands use whole chips and store the big blind in chips.
  */
 
+export interface VacantPositions {
+  deadButton: boolean;
+  deadSmallBlind: boolean;
+}
+
 export type Units = number;
 /** Units per big blind: amounts are stored in hundredths of a big blind. */
 export const UNITS_PER_BB = 100;
@@ -90,6 +95,8 @@ export interface SeatSetup {
 
 export type ActionType = 'fold' | 'check' | 'call' | 'bet' | 'raise';
 
+export type ChartDeparture = 'action' | 'sizing';
+
 export interface PracticeDecisionReview {
   actionIndex: number;
   street: Street;
@@ -99,6 +106,7 @@ export interface PracticeDecisionReview {
   reference: string;
   explanation: string;
   kind?: 'chart' | 'uncovered' | 'postflop';
+  departure?: ChartDeparture;
   chart?: { id: string; revision: number };
   facts?: { label: string; value: string }[];
 }
@@ -166,7 +174,9 @@ export interface HandRecord {
   label: string;
   notes: string;
   settings: GameSettings;
+  /** When the button is vacant, this anchors clockwise action at the last occupied seat before it. */
   buttonSeat: number;
+  vacantPositions?: VacantPositions;
   heroSeat: number;
   seats: SeatSetup[];
   /** Keyed by seat number. A missing seat means its cards are unknown. */

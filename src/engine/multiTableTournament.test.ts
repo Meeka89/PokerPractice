@@ -2,14 +2,21 @@ import { expect, it } from 'vitest';
 import { seededRandom } from './drill.ts';
 import { defaultProfiles } from './opponents.ts';
 import { bbSeat } from './positions.ts';
+import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
-import { actInTournament, dealTournamentHand, eliminationTiers, MTT_DEFAULTS, newTournament, tournamentView, type Tournament, type TournamentProfiles } from './tournament.ts';
-import { prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
+import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, MTT_DEFAULTS, newTournament, simulateRegistrationRounds,
+  tournamentView, type Tournament, type TournamentProfiles } from './tournament.ts';
+import { physicalSeatNumbers, prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
 import type { HandRecord } from './types.ts';
 
 const profiles = Object.fromEntries(defaultProfiles('2026-12-02T00:00:00Z').map((profile) => [profile.id, {
   profile, revision: 1, savedAt: profile.updatedAt, note: '',
 }])) as TournamentProfiles;
+
+const liveConfig = {
+  ...MTT_DEFAULTS, levels: MTT_DEFAULTS.levels.slice(0, 3).map((level) => ({ ...level, hands: 2 })),
+  registration: { lateEntries: 8, lateLevels: 2, lateStack: 4500, fee: 19, entry: 'regular' as const },
+};
 
 function finishHand(event: Tournament, settled: HandRecord | null) {
   for (let i = 0; !settled && i < 20; i++) {
@@ -55,15 +62,17 @@ it('preserves seats and balances a stranded table before breaking to a final tab
   const tables = seatTournamentField(21, seededRandom(21));
   const stranded = tables[0].seats[0]!;
   const survivors = new Set([stranded, ...tables.slice(1).flatMap(({ seats }) => seats.filter((seat) => seat !== null))]);
-  const active = prepareTournamentTables(tables, survivors, seededRandom(4));
+  const { tables: active } = prepareTournamentTables(tables, survivors, seededRandom(4));
   expect(active).toHaveLength(3);
   expect(active[0].seats[0]).toBe(stranded);
   expect(active.map(({ seats }) => seats.filter((seat) => seat !== null).length)).toEqual([5, 5, 5]);
   expect(active.flatMap(({ seats }) => seats.filter((seat) => seat !== null)).sort((a, b) => a - b)).toEqual([...survivors].sort((a, b) => a - b));
   const finalists = new Set([stranded, ...[...survivors].slice(1, 7)]);
-  const final = prepareTournamentTables(active, finalists, seededRandom(5));
+  const { tables: final, moves } = prepareTournamentTables(active, finalists, seededRandom(5));
   expect(final).toHaveLength(1);
   expect(new Set(final[0].seats)).toEqual(finalists);
+  expect(moves.length).toBeGreaterThan(0);
+  expect(moves.every(({ toTable, reason }) => toTable === final[0].number && reason === 'break')).toBe(true);
   expect(tables[0].seats).toHaveLength(7);
 });
 
@@ -75,17 +84,193 @@ it('balances within one player by moving the player due the big blind to the sho
     { number: 3, seats: [15, _, 16, _, _, _, _], lastBigBlind: 0, handsPlayed: 4 },
   ];
   const active = new Set(Array.from({ length: 16 }, (_, i) => i + 1));
-  const balanced = prepareTournamentTables(tables, active, seededRandom(1));
+  const { tables: balanced, moves } = prepareTournamentTables(tables, active, seededRandom(1));
   // Table 1 sends player 4 (next big blind after seat 3), table 2 sends player 8 (after seat 7, wrapping),
-  // then table 1 sends player 5. Each arrival takes table 3's next big-blind seat after seat 1.
+  // then table 1 sends player 5. Player 4 posts immediately, and 8 and 5 are due after player 16.
   expect(balanced.map(({ seats }) => seats)).toEqual([
     [1, 2, 3, _, _, 6, 7],
     [_, 9, 10, 11, 12, 13, 14],
     [15, 4, 16, 8, 5, _, _],
   ]);
+  expect(moves.map(({ player, toSeat, reason }) => [player, toSeat, reason])).toEqual([
+    [4, 2, 'balance'], [8, 4, 'balance'], [5, 5, 'balance'],
+  ]);
+  expect(tableDeal(balanced[2], seededRandom(1))).toMatchObject({ smallBlind: 0, bigBlind: 1 });
   expect(tables[0].seats).toEqual([1, 2, 3, 4, 5, 6, 7]); // the saved layout is not mutated
   // Already within one player: nobody moves.
-  expect(prepareTournamentTables(balanced, active, seededRandom(2)).map(({ seats }) => seats)).toEqual(balanced.map(({ seats }) => seats));
+  expect(prepareTournamentTables(balanced, active, seededRandom(2))).toEqual({ tables: balanced, moves: [] });
+});
+
+it('uses the worst open position after a resident big blind while leaving the busted small blind vacant', () => {
+  const _ = null;
+  const tables = [
+    { number: 1, seats: [1, 2, 3, 4, 5, 6, 7], lastBigBlind: 6, handsPlayed: 4 },
+    { number: 2, seats: [8, 9, 10, 11, 12, _, _], lastBigBlind: 1, lastSmallBlind: 0, handsPlayed: 4 },
+  ];
+  const { tables: balanced, moves } = prepareTournamentTables(tables, new Set([1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]), seededRandom(1));
+  expect(moves).toEqual([{ player: 1, fromTable: 1, fromSeat: 1, toTable: 2, toSeat: 6, reason: 'balance' }]);
+  const target = balanced[1];
+  const deal = tableDeal(target, () => 0);
+  expect(deal).toMatchObject({ smallBlind: 1, bigBlind: 2, vacantPositions: { deadButton: false, deadSmallBlind: true } });
+  expect(target.seats[deal.smallBlind]).toBeNull();
+  expect(target.seats[deal.bigBlind]).toBe(10);
+});
+
+it('moves the hero into a lone big blind, preserves both gaps during play, and saves the moved seat, chips and hand order', () => {
+  const event = newTournament('moved-hero', 4, MTT_DEFAULTS, profiles);
+  event.field!.tables = [
+    { number: 1, seats: [2, 3, 4, 1, 5, 6, 7], lastBigBlind: 2, lastSmallBlind: 1, handsPlayed: 4 },
+    { number: 2, seats: [8, 9, 10, 11, 12, 13, 14], lastBigBlind: 6, lastSmallBlind: 5, handsPlayed: 4 },
+    { number: 3, seats: [19, 20, 15, 16, 17, 18, 21], lastBigBlind: 0, lastSmallBlind: 6, handsPlayed: 4 },
+  ];
+  for (const seat of [14, 19, 20, 21]) {
+    event.players[1].stack += event.players[seat - 1].stack;
+    event.players[seat - 1].stack = 0;
+    event.players[seat - 1].finish = { place: seat === 14 ? 18 : 19, tied: seat === 14 ? 1 : 3, prize: 0 };
+  }
+  expect(dealTournamentHand(event, profiles, [], 0)).toBeNull();
+  const saved = JSON.parse(JSON.stringify(event)) as Tournament;
+  const before = tournamentView(event, 2);
+  expect(tournamentView(saved, 2)).toEqual(before);
+  expect(before.table?.moves).toEqual([{ player: 1, fromTable: 1, fromSeat: 4, toTable: 3, toSeat: 2, reason: 'balance' }]);
+  expect(before.field!.tables[2].seats).toEqual([null, 1, 15, 16, 17, 18, null]);
+  expect(before.players[0].stack).toBe(5000);
+  const { hand } = before.table!;
+  const { heroSeat } = hand;
+  expect(hand.vacantPositions).toEqual({ deadButton: true, deadSmallBlind: true });
+  const replay = replayHand(hand);
+  expect(replay.positions[heroSeat]).toBe('BB');
+  expect(Object.values(replay.positions)).toEqual(['BB', 'UTG', 'LJ', 'HJ', 'CO']);
+  expect(replay.frames[0].state.toAct).toBe(2);
+  expect(replay.frames[0].potTotal).toBe(100); // BBA and BB only.
+  expect(replay.forcedPosts[heroSeat]).toBe(100);
+  const flop = replayHand({ ...hand, board: event.current!.sim.fullBoard.slice(0, 3), actions: [
+    ...[2, 3, 4, 5].map((seat) => ({ seat, type: 'call' as const })), { seat: heroSeat, type: 'check' },
+  ] });
+  expect(flop.final?.phase).toBe('flop');
+  expect(flop.next?.seat).toBe(heroSeat);
+  const decision = { seat: heroSeat, type: replay.next!.canCheck ? 'check' as const : 'call' as const };
+  expect(reviewPracticeDecision(hand, replay, decision, { charts: [], profiles })).toMatchObject({ kind: 'uncovered',
+    frequency: null, explanation: expect.stringContaining('No small blind was posted') });
+  const done = finishHand(saved, null);
+  expect(done.vacantPositions).toEqual(hand.vacantPositions);
+  expect(saved.history[0].moves).toEqual(before.table!.moves);
+  expect(saved.players.reduce((sum, player) => sum + player.stack, 0)).toBe(105000);
+  expect(saved.field!.tables[2]).toMatchObject({ lastSmallBlind: 0, lastBigBlind: 1 });
+  dealTournamentHand(saved, profiles, [], 0);
+  const after = tournamentView(saved, 3).table!.hand;
+  expect(replayHand(after).positions[after.heroSeat]).toBe('SB');
+  expect(after.vacantPositions).toEqual({ deadButton: true, deadSmallBlind: false });
+});
+
+it('seats opening entries at three tables, adds late stacks once, and locks the cents-exact schedule at the cutoff', () => {
+  const event = newTournament('live-registration', 42, liveConfig, profiles);
+  const initial = tournamentView(event, 1);
+  expect(initial.field?.tables.map(({ seats }) => seats.filter(Boolean).length)).toEqual([7, 7, 7]);
+  expect(initial.registration).toMatchObject({ phase: 'late', regular: 21, late: 0, entries: 21, prizePool: 3801 });
+  finishHand(event, dealTournamentHand(event, profiles, [], 0));
+  const resumed = JSON.parse(JSON.stringify(event)) as Tournament;
+  const inProgress = tournamentView(event, 2).registration!;
+  expect(inProgress.late).toBeGreaterThan(0);
+  expect(inProgress.late).toBeLessThan(8);
+  expect(event.players.slice(21).every((player) => player.stack === 4500)).toBe(true);
+  expect(tournamentView(resumed, 2)).toEqual(tournamentView(event, 2));
+
+  for (let i = 0; i < 3; i++) {
+    finishHand(event, dealTournamentHand(event, profiles, [], 0));
+    finishHand(resumed, dealTournamentHand(resumed, profiles, [], 0));
+    const view = tournamentView(event, i + 3);
+    expect(tournamentView(resumed, i + 3).registration).toEqual(view.registration);
+    expect(resumed.players).toEqual(event.players);
+    expect(resumed.field).toEqual(event.field);
+    expect(event.players.reduce((total, player) => total + player.stack, 0)).toBe(105000 + view.registration!.late * 4500);
+    expect(view.registration!.prizePool).toBe(view.fieldSize * 181);
+  }
+  const locked = tournamentView(event, 6).registration!;
+  expect(locked).toMatchObject({ phase: 'closed', regular: 21, late: 8, entries: 29, prizePool: 5249 });
+  expect(locked.payouts.reduce((total, prize) => total + prize, 0)).toBe(5249);
+  expect(() => enterTournamentLate(event, profiles, [], 0)).toThrow(/closed/);
+  finishHand(event, dealTournamentHand(event, profiles, [], 0));
+  expect(tournamentView(event, 7).registration).toEqual(locked);
+  expect(event.field?.tables.length).toBeGreaterThan(3);
+});
+
+it('charges one late entry and deals it a full stack, and rejects a spectator’s first attempt after the cutoff', () => {
+  const event = newTournament('watch-live', 28, { ...liveConfig, registration: { ...liveConfig.registration, entry: 'late' } }, profiles);
+  expect(tournamentView(event, 1)).toMatchObject({ entryStatus: 'waiting', table: null, fieldSize: 20, registration: { regular: 20, late: 0 } });
+  expect(() => dealTournamentHand(event, profiles, [], 0)).toThrow();
+  simulateRegistrationRounds(event, profiles, []);
+  const saved = JSON.parse(JSON.stringify(event)) as Tournament;
+  const preEntry = tournamentView(saved, 2);
+  expect(preEntry).toMatchObject({ level: 2, completed: 0, registration: { phase: 'late', level: 2 }, table: null });
+  expect(preEntry.field!.backgroundHands).toBeGreaterThan(0);
+
+  enterTournamentLate(event, profiles, [], 0);
+  const played = tournamentView(event, 3);
+  expect(event.registration?.state.heroEntry).toEqual({ phase: 'late', level: 2 });
+  expect(played.entryStatus).toBeUndefined();
+  const { hand } = played.table!;
+  expect(hand.seats[hand.heroSeat - 1].stack).toBe(4500);
+  expect(replayHand(hand).ok).toBe(true);
+  expect(played.field!.tables.some(({ seats }) => seats.includes(1))).toBe(true);
+  expect(played.registration!.prizePool).toBeGreaterThanOrEqual(preEntry.registration!.prizePool + 181);
+  expect(() => enterTournamentLate(event, profiles, [], 0)).toThrow(/already entered/);
+
+  simulateRegistrationRounds(saved, profiles, []);
+  const closed = tournamentView(saved, 3);
+  expect(closed.entryStatus).toBe('missed');
+  expect(closed.registration).toMatchObject({ phase: 'closed', entries: 28, prizePool: 5068 });
+  expect(() => enterTournamentLate(saved, profiles, [], 0)).toThrow(/closed/);
+  expect(tournamentView(saved, 3)).toEqual(closed);
+});
+
+it('holds a late entrant for one deal when the only open chair is between the button and small blind', () => {
+  const tables = [{ number: 1, seats: [1, null, 2, 3, 4, 5, 6], lastSmallBlind: 0, lastBigBlind: 2, handsPlayed: 1 }];
+  const players = new Set([1, 2, 3, 4, 5, 6, 7]);
+  const { tables: full } = prepareTournamentTables(tables, players, () => 0);
+  const deal = tableDeal(full[0], () => 0);
+  expect(full[0].seats[1]).toBe(7);
+  expect(deal.lineup).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(deal.lineup[deal.buttonSeat - 1]).toBe(1);
+  const { tables: next } = prepareTournamentTables([{ ...full[0], lastSmallBlind: deal.smallBlind, lastBigBlind: deal.bigBlind }], players, () => 0);
+  expect(tableDeal(next[0], () => 0).lineup).toContain(7);
+});
+
+it('finalizes early bustout places after the last arrivals and pays the entire locked pool at the end', () => {
+  const config = {
+    ...liveConfig, stacks: Array<number>(21).fill(500), levels: [100, 200, 400, 800, 1600, 3200].map((bb) =>
+      ({ bb, sb: bb / 2, ante: bb, anteType: 'bb' as const, hands: 2 })),
+    registration: { ...liveConfig.registration, lateEntries: 4, lateStack: 500 },
+  };
+  for (const seed of [2, 17]) {
+    const event = newTournament(`live-finish-${seed}`, seed, config, profiles);
+    const provisionalPlaces: number[] = [];
+    for (let round = 0; round < 20 && !tournamentView(event, 1).finish; round++) {
+      const view = tournamentView(event, 1);
+      if (view.entryStatus === 'eliminated' || view.remaining === 1) {
+        if (view.entryStatus === 'eliminated') provisionalPlaces.push(event.players[0].finish!.place);
+        simulateRegistrationRounds(event, profiles, []);
+        continue;
+      }
+      let completed = dealTournamentHand(event, profiles, [], 0);
+      for (let decision = 0; !completed && decision < 20; decision++) {
+        const { next } = replayHand(event.current!.sim.hand);
+        completed = actInTournament(event, next!.canAggress ? { seat: next!.seat, type: 'raise', to: next!.maxTo! }
+          : { seat: next!.seat, type: next!.canCheck ? 'check' : 'call' }, profiles, []);
+      }
+      expect(completed).not.toBeNull();
+    }
+    const result = tournamentView(event, 1);
+    expect(result.registration).toMatchObject({ entries: 25, phase: 'closed', prizePool: 4525 });
+    expect(event.players.reduce((total, player) => total + player.stack, 0)).toBe(12500);
+    if (seed === 2) {
+      expect(provisionalPlaces).toEqual([21, 22]);
+      expect(result.finish).toEqual({ place: 25, tied: 1, prize: 0 });
+    } else {
+      expect(result.finish).toEqual({ place: 1, tied: 1, prize: 1832 });
+      expect(event.players.reduce((total, player) => total + player.finish!.prize, 0)).toBe(4525);
+    }
+  }
 });
 
 it('ranks eliminations at one table by starting stack and ties eliminations at different tables', () => {
@@ -128,6 +313,30 @@ it('ties players eliminated at different tables in the same round and splits the
     }
   }
   expect(found).toBeGreaterThan(1);
+});
+
+it('maps each seat of a dealt hand to the physical table seat shown for the hero and the leaderboard', () => {
+  const _ = null;
+  // Physical seats 2, 3 and 6 are empty, so the hand numbers its five players 1–5.
+  expect(physicalSeatNumbers([4, _, _, 9, 1, _, 12], [4, 9, 1, 12])).toEqual({ 1: 1, 2: 4, 3: 5, 4: 7 });
+  // A player who has since left the table makes the mapping unusable rather than wrong.
+  expect(physicalSeatNumbers([4, _, _, 9, _, _, 12], [4, 9, 1, 12])).toBeNull();
+
+  // In play: after bustouts leave gaps, the hero's hand seat maps to the seat in "Your seat".
+  const event = newTournament('seat-map', 31, { ...MTT_DEFAULTS, stacks: Array<number>(21).fill(500),
+    levels: [100, 200, 400].map((bb) => ({ bb, sb: bb / 2, ante: bb, anteType: 'bb' as const, hands: 2 })) }, profiles);
+  let checked = 0;
+  for (let round = 0; round < 12 && !event.players[0].finish; round++) {
+    const settled = dealTournamentHand(event, profiles, [], 0);
+    const view = tournamentView(event, 1);
+    const table = view.field!.tables.find(({ number }) => number === view.table!.number)!;
+    const seats = physicalSeatNumbers(table.seats, view.table!.lineup)!;
+    const hand = view.table!.hand;
+    expect(seats[hand.heroSeat]).toBe(table.seats.indexOf(1) + 1);
+    if (table.seats.includes(null)) checked++;
+    finishHand(event, settled);
+  }
+  expect(checked).toBeGreaterThan(0); // at least one hand was dealt with an empty seat at the hero's table
 });
 
 it('advances the big blind through the vacant physical seat when a table becomes heads-up', () => {

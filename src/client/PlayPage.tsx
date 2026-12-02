@@ -283,7 +283,7 @@ export function PlayPage() {
       )}
       <div className="replay-grid">
         <div>
-          <Table state={frame.state} settings={hand.settings} buttonSeat={hand.buttonSeat} heroSeat={hand.heroSeat} board={hand.board} boardVisible={frame.boardVisible}
+          <Table state={frame.state} settings={hand.settings} buttonSeat={hand.buttonSeat} deadButton={hand.vacantPositions?.deadButton} heroSeat={hand.heroSeat} board={hand.board} boardVisible={frame.boardVisible}
             holeCards={hand.holeCards} revealOpponents={reveal} pots={frame.pots} potTotal={frame.potTotal}
             motion={{ id: hand.id, step }} awards={settled ? outcome?.won : null} />
           <section className="panel">

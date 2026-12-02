@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PRESETS, newHand } from './hand.ts';
 import { defaultProfiles } from './opponents.ts';
-import { reviewPracticeDecision, reviewsForReplay } from './practiceReview.ts';
+import { practiceDeparture, reviewPracticeDecision, reviewsForReplay } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
 import { starterCharts } from './starterCharts.ts';
 
@@ -30,8 +30,14 @@ describe('practice decision feedback', () => {
       reference: 'BTN vs CO open · chart revision 2', chart: { id: chart.id, revision: 2 },
     });
     expect(reviewPracticeDecision(hand, state, { seat: 6, type: 'raise', to: 800 }, references)?.frequency).toBe(50);
-    expect(reviewPracticeDecision(hand, state, { seat: 6, type: 'raise', to: 1000 }, references))
-      .toMatchObject({ frequency: 0, explanation: expect.stringContaining('Sizing departure') });
+    const sizing = reviewPracticeDecision(hand, state, { seat: 6, type: 'raise', to: 820 }, references)!;
+    expect(sizing).toMatchObject({ departure: 'sizing', frequency: 0, explanation: expect.stringContaining('Sizing departure') });
+    expect(practiceDeparture(sizing)).toBe('sizing');
+    expect(practiceDeparture({ ...sizing, departure: undefined })).toBe('sizing');
+    const fold = reviewPracticeDecision(hand, state, { seat: 6, type: 'fold' }, references)!;
+    expect(fold).toMatchObject({ departure: 'action', frequency: 0 });
+    expect(practiceDeparture({ ...fold, departure: undefined })).toBe('action');
+    expect(practiceDeparture(review!)).toBeNull();
   });
 
   it('grades the flop using visible cards only and leaves an incomplete board unrated', () => {

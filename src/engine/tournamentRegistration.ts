@@ -18,6 +18,7 @@ export interface TournamentRegistration {
   lateArrivals: number[];
   period: number;
   heroEntry: { phase: 'regular' | 'late'; level: number | null } | null;
+  acceptedThisLevel?: number;
 }
 
 export function registrationProblem(config: RegistrationConfig): string | null {
@@ -67,7 +68,7 @@ export function registrationSnapshot(state: TournamentRegistration) {
   const openingEntries = state.openingArrivals.slice(0, state.period).reduce((total, entries) => total + entries, 0);
   const lateEntries = state.lateArrivals.slice(0, elapsedLevels).reduce((total, entries) => total + entries, 0);
   const regular = openingEntries + Number(state.heroEntry?.phase === 'regular');
-  const late = lateEntries + Number(state.heroEntry?.phase === 'late');
+  const late = lateEntries + (state.acceptedThisLevel ?? 0) + Number(state.heroEntry?.phase === 'late');
   const entries = regular + late;
   const { buyIn, fee } = state.config;
   return { phase, level: phase === 'regular' ? null : elapsedLevels + 1, regular, late, entries, prizePool: entries * (buyIn - fee) };
@@ -75,11 +76,22 @@ export function registrationSnapshot(state: TournamentRegistration) {
 
 export function advanceRegistration(state: TournamentRegistration): TournamentRegistration {
   if (state.period >= state.openingArrivals.length + state.lateArrivals.length) return state;
-  return { ...state, period: state.period + 1 };
+  const next = { ...state, period: state.period + 1 };
+  delete next.acceptedThisLevel;
+  return next;
 }
 
 export function registerTournamentHero(state: TournamentRegistration): TournamentRegistration {
   if (state.heroEntry) return state;
   const { phase, level } = registrationSnapshot(state);
   return phase === 'closed' ? state : { ...state, heroEntry: { phase, level } };
+}
+
+/** Uses the opening payout amounts as weights and allocates every cent in finishing order. */
+export function registrationPayouts(weights: number[], pool: number): number[] {
+  const total = weights.reduce((sum, weight) => sum + BigInt(weight), 0n);
+  const payouts = weights.map((weight) => Number(BigInt(weight) * BigInt(pool) / total));
+  const remainder = pool - payouts.reduce((sum, prize) => sum + prize, 0);
+  for (let i = 0; i < remainder; i++) payouts[i]++;
+  return payouts;
 }

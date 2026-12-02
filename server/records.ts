@@ -75,6 +75,8 @@ function validDecisionReviews(value: unknown, actions: unknown[], heroSeat: unkn
     return object(action) && action.seat === heroSeat &&
       typeof review.street === 'string' && ['preflop', 'flop', 'turn', 'river'].includes(review.street) &&
       (review.kind === undefined || ['chart', 'uncovered', 'postflop'].includes(review.kind as string)) &&
+      (review.departure === undefined || (review.street === 'preflop' && review.frequency === 0 &&
+        (review.departure === 'action' || review.departure === 'sizing'))) &&
       (review.chart === undefined || (object(review.chart) && typeof review.chart.id === 'string' &&
         integer(review.chart.revision) && Number(review.chart.revision) >= 1)) &&
       (review.facts === undefined || (Array.isArray(review.facts) && review.facts.every((fact) =>
@@ -98,6 +100,8 @@ export function isHand(value: unknown): value is HandRecord {
   return typeof value.id === 'string' && typeof value.label === 'string' && typeof value.notes === 'string' &&
     typeof value.createdAt === 'string' && typeof value.updatedAt === 'string' && optionalText(value.playedAt) &&
     integer(value.buttonSeat) && integer(value.heroSeat) && optionalInteger(value.decisionPoint) &&
+    (value.vacantPositions === undefined || (object(value.vacantPositions) &&
+      typeof value.vacantPositions.deadButton === 'boolean' && typeof value.vacantPositions.deadSmallBlind === 'boolean')) &&
     Array.isArray(value.seats) && value.seats.every(s => object(s) && integer(s.seat) && typeof s.name === 'string' && optionalInteger(s.stack) && OPPONENT_TYPES.includes(s.type as OpponentType)) &&
     object(value.holeCards) && Object.values(value.holeCards).every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(optionalText)) &&
     Array.isArray(value.board) && value.board.every(optionalText) &&

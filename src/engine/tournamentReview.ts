@@ -1,4 +1,4 @@
-import type { HandRecord, PracticeDecisionReview } from './types.ts';
+import type { HandRecord, MaybeCard, PracticeDecisionReview } from './types.ts';
 
 export type TournamentHandSelection = 'won' | 'lost';
 
@@ -15,20 +15,39 @@ interface ReviewEntry {
   review: PracticeDecisionReview;
 }
 
+interface LosingHand {
+  handId: string;
+  handNumber: number;
+  net: number;
+  bigBlind: number;
+  level: number | null;
+  tableNumber?: number;
+  heroCards: [MaybeCard, MaybeCard] | null;
+}
+
 export interface TournamentReview {
   won: number;
   lost: number;
   missing: number;
+  losses: LosingHand[];
   preflop: ReviewEntry[];
   postflop: (ReviewEntry & { chipEv: number })[];
 }
 
 export function reviewTournamentHands(hands: TournamentReviewHand[]): TournamentReview {
-  const result: TournamentReview = { won: 0, lost: 0, missing: 0, preflop: [], postflop: [] };
+  const result: TournamentReview = { won: 0, lost: 0, missing: 0, losses: [], preflop: [], postflop: [] };
   for (const { id, number, net, record } of hands) {
     if (!record) { result.missing++; continue; }
     if (net > 0) result.won++;
-    if (net < 0) result.lost++;
+    if (net < 0) {
+      const game = record.settings.game;
+      const start = record.origin.kind === 'simulated' ? record.origin.start : null;
+      result.losses.push({ handId: id, handNumber: number, net, bigBlind: record.settings.blinds.bb,
+        level: game.type === 'tournament' ? game.level : null,
+        tableNumber: start?.kind === 'tournament' ? start.tableNumber : undefined,
+        heroCards: record.holeCards[record.heroSeat] ?? null,
+      });
+    }
     for (const review of record.decisionReviews ?? []) {
       const action = record.actions[review.actionIndex];
       if (!action || action.seat !== record.heroSeat) continue;
@@ -42,6 +61,8 @@ export function reviewTournamentHands(hands: TournamentReviewHand[]): Tournament
       }
     }
   }
+  result.losses.sort((a, b) => a.net - b.net || a.handNumber - b.handNumber);
+  result.lost = result.losses.length;
   result.preflop.reverse();
   result.postflop.sort((a, b) => a.chipEv - b.chipEv || b.handNumber - a.handNumber);
   return result;

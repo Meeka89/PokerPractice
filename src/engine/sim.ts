@@ -21,6 +21,7 @@ export interface SimConfig {
   label: string;
   settings: GameSettings;
   buttonSeat: number;
+  vacantPositions?: HandRecord['vacantPositions'];
   heroSeat: number;
   seats: SeatSetup[];
   start: SimulationStart;
@@ -173,6 +174,7 @@ export function createSimulation(config: SimConfig): Simulation {
     ...newHand(config.settings, config.id),
     label: config.label,
     buttonSeat: config.buttonSeat,
+    ...(config.vacantPositions ? { vacantPositions: config.vacantPositions } : {}),
     heroSeat: config.heroSeat,
     seats: config.seats.map((s) => ({ ...s })),
     actions: [...config.prior],
@@ -415,6 +417,7 @@ export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex
     notes,
     config: {
       id: c.id, label: `Practice: ${src.label || 'logged hand'}`, settings: src.settings, buttonSeat: src.buttonSeat, heroSeat: src.heroSeat, seats,
+      vacantPositions: src.vacantPositions,
       start: { kind: 'hand', sourceHandId: src.id, sourceActionIndex: c.actionIndex }, prior: src.actions.slice(0, c.actionIndex),
       knownHole, knownBoard, types, profiles: c.profiles, seed: c.seed,
     },

@@ -59,7 +59,7 @@ export const api = {
     request<{ text: string }>('GET', `/api/tournaments/${encodeURIComponent(id)}/hand-export?result=${selection}`),
   startTournament: (id: string, config: TournamentConfig) =>
     request<TournamentView>('PUT', `/api/tournaments/${encodeURIComponent(id)}`, config),
-  playTournament: (id: string, revision: number, action: HandAction | null) =>
+  playTournament: (id: string, revision: number, action: HandAction | null | 'enter' | 'simulate') =>
     request<TournamentView>('POST', `/api/tournaments/${encodeURIComponent(id)}`, { revision, action }),
   listPresets: () => request<Preset[]>('GET', '/api/presets'),
   savePreset: (p: Preset) => request<Preset>('PUT', `/api/presets/${encodeURIComponent(p.id)}`, p),

@@ -5,7 +5,7 @@ import { formatBB } from './money.ts';
 import { reviewPostflop, type DecisionReferences } from './postflopReview.ts';
 import { cardsToClass } from './range.ts';
 import { checkAction, replayHand, type Replay } from './replay.ts';
-import { UNITS_PER_BB, type Card, type HandAction, type HandRecord, type PracticeDecisionReview, type Street } from './types.ts';
+import { UNITS_PER_BB, type Card, type ChartDeparture, type HandAction, type HandRecord, type PracticeDecisionReview, type Street } from './types.ts';
 
 function actionLabel(action: HandAction, bb: number): string {
   const verb = action.type[0].toUpperCase() + action.type.slice(1);
@@ -76,11 +76,18 @@ export function reviewPracticeDecision(
   });
   return {
     ...base, kind: 'chart', chart: { id: revision.chart.id, revision: revision.revision },
+    ...(grade.departure ? { departure: grade.departure } : {}),
     chosen: option && option.to !== chartSize ? base.chosen : grade.chosenLabel,
     frequency: grade.chosenFrequency, alternatives,
     reference: `${revision.chart.name} · chart revision ${revision.revision}`,
     explanation: notes.filter(Boolean).join(' '),
   };
+}
+
+export function practiceDeparture(review: PracticeDecisionReview): ChartDeparture | null {
+  if (review.street !== 'preflop' || review.frequency !== 0) return null;
+  // Older records saved the chart's verdict in its explanation.
+  return review.departure ?? (review.explanation.startsWith('Sizing departure.') ? 'sizing' : 'action');
 }
 
 export function legacyChartReference(review: PracticeDecisionReview): { name: string; revision: number } | null {

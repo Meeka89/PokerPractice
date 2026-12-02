@@ -9,7 +9,7 @@ import { BUILT_IN_PRESETS } from './hand.ts';
 import { UNITS_PER_BB, type HandAction } from './types.ts';
 import { preflopOrder } from './positions.ts';
 import { ALL_CLASSES, isHandClass, parseRange, type HandClass } from './range.ts';
-import type { Blinds, Units } from './types.ts';
+import type { Blinds, ChartDeparture, Units } from './types.ts';
 import type { LegalOptions } from './replay.ts';
 
 export const SCENARIOS = ['open', 'vs-open', 'vs-3bet', 'vs-limp', 'vs-iso'] as const;
@@ -379,7 +379,7 @@ export interface Grade {
   options: GradedOption[];
   supported: boolean;
   /** 'action': the chart never takes this action. 'sizing': it raises, but not to this size. */
-  departure: 'action' | 'sizing' | null;
+  departure: ChartDeparture | null;
   mixed: boolean;
   explanation: string;
 }

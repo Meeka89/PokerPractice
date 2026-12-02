@@ -24,5 +24,32 @@ it('selects departures and modeled losing calls independently of whether the han
     { id: 'missing', number: 6, net: -50, record: null },
   ]);
   expect(report).toMatchObject({ won: 4, lost: 1, missing: 1,
+    losses: [{ handId: 'losing', net: -500 }],
     preflop: [{ handId: 'winning' }], postflop: [{ handId: 'worst', chipEv: -4 }, { handId: 'negative', chipEv: -2 }] });
+});
+
+it('ranks losing replays by chip loss and keeps each hand’s blind and table context', () => {
+  const early = newHand(BUILT_IN_PRESETS[1].settings, 'early');
+  early.holeCards[early.heroSeat] = ['As', 'Ad'];
+  const late = { ...newHand(BUILT_IN_PRESETS[1].settings, 'late'),
+    origin: { kind: 'simulated' as const, start: { kind: 'tournament' as const, tournamentId: 'field', handNumber: 8, tableNumber: 2 },
+      seed: 3, opponents: [], firstHeroAction: null },
+  };
+  if (late.settings.game.type !== 'tournament') throw new Error('Expected tournament settings');
+  late.settings.game.level = 4;
+  late.settings.blinds.bb = 300;
+  const report = reviewTournamentHands([
+    { id: early.id, number: 1, net: -600, record: early },
+    { id: 'push', number: 2, net: 0, record: early },
+    { id: 'won', number: 7, net: 300, record: late },
+    { id: late.id, number: 8, net: -900, record: late },
+    { id: 'tie', number: 9, net: -900, record: late },
+    { id: 'missing', number: 10, net: -1200, record: null },
+  ]);
+  expect(report.lost).toBe(3);
+  expect(report.losses).toMatchObject([
+    { handId: 'late', net: -900, bigBlind: 300, level: 4, tableNumber: 2, heroCards: null },
+    { handId: 'tie', net: -900, bigBlind: 300 },
+    { handId: 'early', net: -600, bigBlind: 100, heroCards: ['As', 'Ad'] },
+  ]);
 });

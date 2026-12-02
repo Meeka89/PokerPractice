@@ -361,6 +361,10 @@ function validateSetup(hand: HandRecord): string[] {
     if (s.stack !== null && (!Number.isInteger(s.stack) || s.stack <= 0)) errors.push(`Seat ${s.seat}: stack must be a positive whole amount or unknown`);
   });
   if (!Number.isInteger(hand.buttonSeat) || hand.buttonSeat < 1 || hand.buttonSeat > tableSize) errors.push('Choose the button seat');
+  if (hand.vacantPositions && (hand.settings.game.type !== 'tournament' || tableSize < 3 ||
+      tableSize + Number(hand.vacantPositions.deadButton) + Number(hand.vacantPositions.deadSmallBlind) > 10)) {
+    errors.push('Vacant button and blind positions require a multiway tournament table');
+  }
   if (!Number.isInteger(hand.heroSeat) || hand.heroSeat < 1 || hand.heroSeat > tableSize) errors.push('Choose the hero seat');
   for (const [k, v] of Object.entries({ 'Small blind': blinds.sb, 'Big blind': blinds.bb, Ante: blinds.ante })) {
     if (!Number.isInteger(v) || v < 0) errors.push(`${k} must be a whole, non-negative amount`);
@@ -401,7 +405,7 @@ function validateCards(hand: HandRecord): Issue[] {
 export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String): Replay {
   const setupErrors = validateSetup(hand);
   const size = hand.settings.tableSize;
-  const positions = setupErrors.length ? {} : positionNames(hand.buttonSeat, size);
+  const positions = setupErrors.length ? {} : positionNames(hand.buttonSeat, size, hand.vacantPositions);
   const empty: Replay = {
     ok: false,
     setupErrors,
@@ -439,9 +443,9 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
 
   // Forced bets: per-player antes first; a big-blind ante comes after the blind.
   const sbS = sbSeat(hand.buttonSeat, size);
-  const bbS = bbSeat(hand.buttonSeat, size);
+  const bbS = bbSeat(hand.buttonSeat, size, hand.vacantPositions);
   if (anteType === 'each' && ante > 0) state.seats.forEach((s) => post(s, ante, 'ante'));
-  post(seatOf(state, sbS), sb, 'blind');
+  if (!hand.vacantPositions?.deadSmallBlind) post(seatOf(state, sbS), sb, 'blind');
   post(seatOf(state, bbS), bb, 'blind');
   if (anteType === 'bb' && ante > 0) state.dead += post(seatOf(state, bbS), ante, 'deadAnte');
   const forcedPosts = contributions(state, hand);
@@ -459,9 +463,9 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
   let lastStreetPhase: Phase = 'preflop';
   const forcedText = [
     anteType !== 'none' && ante > 0 ? (anteType === 'bb' ? `BB ante ${fmt(ante)}` : `antes ${fmt(ante)} each`) : null,
-    `blinds ${fmt(sb)}/${fmt(bb)}`,
+    hand.vacantPositions?.deadSmallBlind ? `big blind ${fmt(bb)}` : `blinds ${fmt(sb)}/${fmt(bb)}`,
   ].filter(Boolean).join(', ');
-  pushFrame('start', `Preflop — ${forcedText} posted`, null);
+  pushFrame('start', `Preflop — ${forcedText} posted${hand.vacantPositions?.deadSmallBlind ? ' · no small blind' : ''}${hand.vacantPositions?.deadButton ? ' · dead button' : ''}`, null);
 
   const advanceIfClosed = () => {
     while (state.toAct === null && state.phase !== 'complete' && state.phase !== 'showdown') {

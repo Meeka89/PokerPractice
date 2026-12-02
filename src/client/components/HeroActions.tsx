@@ -4,10 +4,12 @@ import { checkAction, replayHand, type LegalOptions, type Replay } from '../../e
 import type { HandAction, HandRecord, Units } from '../../engine/types.ts';
 import { decisionFacts } from '../format.ts';
 
-export function HeroActions({ hand, replay, legal, onAct, busy = false }: {
+export function HeroActions({ hand, replay, legal, onAct, busy = false, seatNumber }: {
   hand: HandRecord; replay: Replay; legal: LegalOptions;
   onAct: (action: HandAction) => string | null | Promise<string | null>;
   busy?: boolean;
+  /** Converts the hand's seat to the seat shown at the table. */
+  seatNumber?: (seat: number) => number;
 }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +79,7 @@ export function HeroActions({ hand, replay, legal, onAct, busy = false }: {
     <section className="panel" aria-busy={busy}>
       <h2>Your move <span className="muted">· {replay.positions[seat]}</span></h2>
       <div className="facts">
-        {decisionFacts(frame.state, legal, hand.settings, frame.potTotal).map((f) => (
+        {decisionFacts(frame.state, legal, hand.settings, frame.potTotal, seatNumber).map((f) => (
           <div key={f.label} className="fact"><span className="fact-label">{f.label}</span><span className="fact-value">{f.value}</span></div>
         ))}
       </div>

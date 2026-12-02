@@ -236,10 +236,10 @@ export function DrillPage({ chartId }: { chartId: string }) {
               <h2>This session <span className="muted">· {recent.length} recent, {departures} departure{departures === 1 ? '' : 's'}</span></h2>
               <ol className="recent-list">
                 {recent.map((o, i) => (
-                  <li key={i} className={o.grade.supported ? 'ok' : 'bad'}>
-                    {o.grade.supported ? '✓' : '✖'} {o.deal.cards.map(cardLabel).join(' ')} ({o.grade.handClass}): {o.grade.chosenLabel}
+                  <li key={i} className={o.grade.departure === 'sizing' ? 'status-partial' : o.grade.supported ? 'ok' : 'bad'}>
+                    {o.grade.departure === 'sizing' ? '⚠ Sizing' : o.grade.supported ? '✓' : '✖'} {o.deal.cards.map(cardLabel).join(' ')} ({o.grade.handClass}): {o.grade.chosenLabel}
                     <span className="muted"> — chart: {o.grade.options.filter((x) => x.frequency > 0).map((x) => `${x.label} ${x.frequency}%`).join(', ')}</span>
-                    {o.stored === 'attempt' && <span className="badge badge-invalid">saved for review</span>}
+                    {o.stored === 'attempt' && <span className={`badge ${o.grade.departure === 'sizing' ? 'status-partial' : 'badge-invalid'}`}>saved for review</span>}
                     {o.stored === 'failed' && <span className="badge badge-invalid">not saved: {o.error}</span>}
                   </li>
                 ))}
@@ -310,8 +310,8 @@ function Feedback({ outcome, rev, styles, nextLabel, loadingNext, onNext, onRetr
   const busy = outcome.stored === 'saving' || loadingNext;
   return (
     <div className="feedback" role="status">
-      <div className={`alert ${g.supported ? 'ok' : 'error'}`}>
-        <strong>{g.supported ? (g.mixed ? '✓ Supported (mixed strategy)' : '✓ Supported') : g.departure === 'sizing' ? '✖ Sizing departure' : '✖ Departure from the chart'}</strong>
+      <div className={`alert ${g.departure === 'sizing' ? 'warning' : g.supported ? 'ok' : 'error'}`}>
+        <strong>{g.departure === 'sizing' ? '⚠ Sizing departure' : g.supported ? (g.mixed ? '✓ Supported (mixed strategy)' : '✓ Supported') : '✖ Action departure'}</strong>
         <div>{g.explanation}</div>
       </div>
       <table className="freq-table">

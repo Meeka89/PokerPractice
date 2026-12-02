@@ -32,7 +32,7 @@ import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput }
 import { legacyChartReference, reviewsForReplay } from '../src/engine/practiceReview.ts';
 import { randomSeed } from '../src/engine/drill.ts';
 import {
-  actInTournament, dealTournamentHand, newTournament, tournamentSummary, tournamentView,
+  actInTournament, dealTournamentHand, enterTournamentLate, newTournament, simulateRegistrationRounds, tournamentSummary, tournamentView,
   type Tournament, type TournamentConfig, type TournamentProfiles, type TournamentSummary, type TournamentView,
 } from '../src/engine/tournament.ts';
 import type { TournamentBankrollSettings } from '../src/engine/tournamentBankroll.ts';
@@ -406,7 +406,7 @@ export class Store {
     }
     const profiles = this.tournamentProfiles();
     const tournament = newTournament(id, randomSeed(), config, profiles);
-    const hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    const hand = config.registration?.entry === 'late' ? null : dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
     return this.transaction(() => {
       this.db.prepare('INSERT INTO tournaments (id, revision, updated_at, data) VALUES (?, 1, ?, ?)')
         .run(id, new Date().toISOString(), JSON.stringify(tournament));
@@ -415,15 +415,17 @@ export class Store {
     });
   }
 
-  playTournament(id: string, revision: number, action: HandAction | null): TournamentView {
+  playTournament(id: string, revision: number, action: HandAction | null | 'enter' | 'simulate'): TournamentView {
     const row = this.loadTournament(id);
     if (!row) throw new NotFoundError('Tournament not found.');
     if (row.revision !== revision) throw new ConflictError('The tournament has moved on. Reload the current decision.');
     const { tournament } = row;
     const profiles = this.tournamentProfiles(tournament.profiles);
-    const hand = action
-      ? actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament))
-      : dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    let hand: HandRecord | null = null;
+    if (action === 'enter') hand = enterTournamentLate(tournament, profiles, this.listCharts(), randomSeed());
+    else if (action === 'simulate') simulateRegistrationRounds(tournament, profiles, this.listCharts());
+    else if (action === null) hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    else hand = actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament));
     return this.transaction(() => {
       const updated = this.db.prepare('UPDATE tournaments SET revision = ?, updated_at = ?, data = ? WHERE id = ? AND revision = ?')
         .run(revision + 1, new Date().toISOString(), JSON.stringify(tournament), id, revision);

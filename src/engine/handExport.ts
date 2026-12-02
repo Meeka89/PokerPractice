@@ -29,7 +29,7 @@ function handHistory(hand: HandRecord): string {
   const lines = [
     'HAND', hand.label || 'Untitled hand', stakesLabel(hand.settings),
     `Played ${hand.playedAt ?? 'on an unknown date'} · ${hand.settings.tableSize} seats · ${hand.origin.kind}`,
-    `Button ${seatName(hand.buttonSeat)} · Hero ${seatName(hand.heroSeat)}`,
+    `Button ${hand.vacantPositions?.deadButton ? 'vacant' : seatName(hand.buttonSeat)} · Hero ${seatName(hand.heroSeat)}`,
   ];
   const game = hand.settings.game;
   if (game.type === 'tournament') {
