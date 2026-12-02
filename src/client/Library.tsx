@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { Preset } from '../engine/types.ts';
+import { formatBB } from '../engine/money.ts';
 import { api, type HandSummary } from './api.ts';
 import { navigate } from './App.tsx';
+import { CopyHandButton } from './components/CopyHandButton.tsx';
 
 const STATUS_TEXT: Record<string, string> = { complete: '✔ Complete', partial: '◐ Partial', invalid: '✖ Needs fixing' };
 
@@ -62,7 +64,9 @@ export function Library() {
                 <td>
                   <a href={`#/hand/${h.id}`}>{h.label || '(no label)'}</a>
                   {h.hasDecisionPoint && <span className="badge badge-dp" title="Has a marked decision point">◆ decision</span>}
-                  {h.originKind !== 'real' && <span className="badge">{h.originKind}</span>}
+                  {h.tournamentId ? <span className="badge">Tournament</span> : h.originKind === 'simulated' && <span className="badge" title="Simulated practice hand">practice vs {h.opponentTypes.join(', ')}</span>}
+                  {h.originKind === 'practice' && <span className="badge">practice</span>}
+                  {h.heroNet !== null && <span className={`badge ${h.heroNet >= 0 ? 'badge-dp' : 'badge-invalid'}`}>{h.heroNet >= 0 ? '+' : '−'}{formatBB(Math.abs(h.heroNet), h.bigBlind)}</span>}
                 </td>
                 <td>{h.stakes}</td>
                 <td className="nowrap">{h.heroPosition} · {h.heroCards}</td>
@@ -70,8 +74,9 @@ export function Library() {
                 <td>{h.actionCount}</td>
                 <td className="nowrap row-buttons">
                   <button type="button" onClick={() => navigate(`/hand/${h.id}`)}>Replay</button>
-                  <button type="button" onClick={() => navigate(`/hand/${h.id}/edit`)}>Edit</button>
-                  <button type="button" onClick={() => remove(h)}>Delete</button>
+                  {!h.tournamentId && <button type="button" onClick={() => navigate(`/hand/${h.id}/edit`)}>Edit</button>}
+                  <CopyHandButton id={h.id} />
+                  {!h.tournamentId && <button type="button" onClick={() => remove(h)}>Delete</button>}
                 </td>
               </tr>
             ))}

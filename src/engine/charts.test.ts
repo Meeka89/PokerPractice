@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { gradeAction, makeOption, matchChart, mixedClasses, uncoveredReason, validateChart, type Chart } from './charts.ts';
+import { chartActionAmount, gradeAction, makeOption, matchChart, mixedClasses, uncoveredReason, validateChart, type Chart } from './charts.ts';
 import { preflopDecisions } from './decisions.ts';
 import { buildDrillHand, dealCards } from './drill.ts';
 import { BUILT_IN_PRESETS, newHand } from './hand.ts';
+import { lowStakesCharts } from './lowStakesCharts.ts';
+import { preflopOrder } from './positions.ts';
 import { ALL_CLASSES, cardsToClass, classAt, classCombos, classPosition, parseRange } from './range.ts';
 import { replayHand } from './replay.ts';
 import { starterCharts } from './starterCharts.ts';
@@ -10,6 +12,17 @@ import type { HandAction } from './types.ts';
 
 const charts = starterCharts('2026-11-28T00:00:00.000Z');
 const btnVsCo = charts.find((c) => c.id === 'starter-cash-btn-vs-co')!;
+
+it.each([[3, 'BTN'], [4, 'CO'], [5, 'HJ']])('uses the six-max %s-player opening reference from %s', (tableSize, position) => {
+  expect(preflopOrder(tableSize)[0]).toBe(position);
+  const ranges = lowStakesCharts('2026-11-28T00:00:00.000Z');
+  const opening = ranges.find(({ spot }) =>
+    spot.gameType === 'tournament' && spot.tableSize === 6 && spot.depth === 2500 && spot.heroPosition === position && spot.scenario === 'open')!;
+  expect(matchChart(ranges, { ...opening.spot, tableSize, depth: 2400 })).toMatchObject({
+    chart: opening, depthDifference: -100,
+  });
+  expect(matchChart([btnVsCo], { ...btnVsCo.spot, tableSize })).toBeNull();
+});
 
 describe('hand classes and range notation', () => {
   it('lays out the 13×13 grid', () => {
@@ -53,6 +66,54 @@ describe('starter charts', () => {
 
   it('include mixed hands in BTN vs CO', () => {
     expect(mixedClasses(btnVsCo)).toEqual(expect.arrayContaining(['TT', 'AQs', 'AJo']));
+  });
+});
+
+describe('low-stakes charts', () => {
+  const study = lowStakesCharts('2026-11-28T00:00:00.000Z');
+
+  it('builds every legal position pairing in both default six-max configurations', () => {
+    const positions = preflopOrder(6);
+    for (const gameType of ['cash', 'tournament'] as const) {
+      const depth = gameType === 'cash' ? 10000 : 2500;
+      const group = study.filter((chart) => chart.spot.gameType === gameType && chart.spot.depth === depth);
+      for (const [index, heroPosition] of positions.entries()) {
+        expect(group.some(({ spot }) => spot.heroPosition === heroPosition && spot.scenario === 'open')).toBe(index < 5);
+        for (const [other, villainPosition] of positions.entries()) {
+          if (index === other) continue;
+          const scenario = other < index ? 'vs-open' : 'vs-3bet';
+          const candidates = group.filter(({ spot }) => spot.heroPosition === heroPosition && spot.villainPosition === villainPosition && spot.scenario === scenario);
+          expect(candidates.length, `${gameType} ${heroPosition} vs ${villainPosition}`).toBeGreaterThan(0);
+          if (scenario === 'vs-open') {
+            for (const option of candidates[0].options.filter((item) => item.kind === 'raise')) {
+              const response = { ...candidates[0].spot, heroPosition: villainPosition, villainPosition: heroPosition,
+                scenario: 'vs-3bet' as const, threeBetTo: option.to };
+              expect(matchChart(group, response), `${gameType} response to ${heroPosition} ${option.to}`).not.toBeNull();
+            }
+          }
+        }
+      }
+    }
+    for (const chart of study) expect(validateChart(chart), chart.id).toEqual([]);
+  });
+
+  it('distinguishes tournament min-raises from shoves and keeps antes and all-in depth explicit', () => {
+    const bb = study.find((chart) => chart.id === 'starter-mtt-bb-vs-btn')!;
+    expect(bb.frequencies.TT).toEqual({ 'raise:600': 50, 'raise:2400': 50 });
+    expect(matchChart(study, bb.spot)?.chart.id).toBe(bb.id);
+    expect(matchChart(study, { ...bb.spot, depth: 2400 })).toMatchObject({ chart: { id: bb.id }, depthDifference: -100 });
+    expect(matchChart([bb], { ...bb.spot, depth: 2200 })).toMatchObject({ chart: { id: bb.id }, depthDifference: -300 });
+    for (const depth of [2124, 2876, 5000]) expect(matchChart([bb], { ...bb.spot, depth })?.chart.id).toBe(bb.id);
+    const noAnte = { ...bb.spot, blinds: { sb: 50, anteType: 'none' as const, ante: 0 } };
+    expect(matchChart(study, noAnte)).toBeNull();
+    expect(uncoveredReason(study, noAnte)).toContain('1 BB big-blind ante');
+
+    const sbShove = study.find((chart) => chart.id === 'starter-mtt-10-bb-vs-sb-jam')!;
+    expect(matchChart(study, sbShove.spot)?.chart.id).toBe(sbShove.id);
+    const { hand, legal } = buildDrillHand(sbShove.spot, ['Ah', 'Ad']);
+    expect(hand.actions.at(-1)).toMatchObject({ type: 'raise', to: 1000 });
+    expect(legal.toCall).toBe(800); // BB has 8 BB left after the blind and ante.
+    expect(gradeAction(sbShove, 'AA', { kind: 'call', to: null }).supported).toBe(true);
   });
 });
 
@@ -114,14 +175,24 @@ describe('grading against a chart', () => {
 
 describe('finding the chart for a spot', () => {
   const q = { gameType: 'cash' as const, tableSize: 6, heroPosition: 'BTN', scenario: 'vs-open' as const, villainPosition: 'CO', openTo: 250, threeBetTo: null };
-  it('matches within ±10% depth and explains uncovered spots', () => {
+  it('uses the nearest cash depth and preserves the requested action and positions', () => {
     expect(matchChart(charts, { ...q, depth: 9500 })?.chart.id).toBe('starter-cash-btn-vs-co');
     expect(matchChart(charts, { ...q, depth: 9500 })?.depthDifference).toBe(-500);
-    expect(matchChart(charts, { ...q, depth: 6000 })).toBeNull();
-    expect(uncoveredReason(charts, { ...q, depth: 6000 })).toContain('±10%');
+    expect(matchChart(charts, { ...q, depth: 6000 })).toMatchObject({ chart: { id: btnVsCo.id }, depthDifference: -4000 });
     expect(matchChart(charts, { ...q, openTo: 300, depth: 10000 })).toBeNull();
     expect(uncoveredReason(charts, { ...q, openTo: 300, depth: 10000 })).toContain('open to 2.5 BB');
     expect(uncoveredReason(charts, { ...q, heroPosition: 'HJ', villainPosition: 'UTG', depth: 10000 })).toBe('No chart exists for these positions');
+  });
+
+  it('rounds cash shove charts and sizes the shove at the actual effective stack', () => {
+    const option = makeOption('raise', 10000);
+    const chart = { ...btnVsCo, options: [makeOption('fold'), makeOption('call'), option] };
+    const match = matchChart([chart], { ...q, depth: 6000 });
+    expect(match).toMatchObject({ chart, depthDifference: -4000 });
+    expect(chartActionAmount(option, chart.spot, 6000, 100, match?.depthDifference ?? 0)).toBe(6000);
+    const defense = { ...btnVsCo, spot: { ...btnVsCo.spot, openTo: 10000 } };
+    expect(matchChart([defense], { ...q, depth: 6000, openTo: 6000, allInFaced: true })?.chart).toBe(defense);
+    expect(matchChart([defense], { ...q, depth: 15000, openTo: 10000, allInFaced: false })).toBeNull();
   });
 });
 

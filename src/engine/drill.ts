@@ -88,16 +88,16 @@ export function buildDrillHand(spot: ChartSpot, cards: [Card, Card], id = 'drill
     if (!rep.ok) throw new Error(rep.issues.find((i) => i.level === 'error')?.message ?? rep.setupErrors[0]);
     if (!next || rep.final?.phase !== 'preflop') throw new Error('The spot ended before the hero could act preflop');
     if (next.seat === heroSeat) {
-      if (spot.scenario === 'vs-3bet' && !heroOpened) {
-        hand.actions.push({ seat: heroSeat, type: 'raise', to: spot.openTo ?? 0 });
+      if ((spot.scenario === 'vs-3bet' || spot.scenario === 'vs-iso') && !heroOpened) {
+        hand.actions.push(spot.scenario === 'vs-iso' ? { seat: heroSeat, type: 'call' } : { seat: heroSeat, type: 'raise', to: spot.openTo ?? 0 });
         heroOpened = true;
         continue;
       }
       break;
     }
-    if (next.seat === villainSeat && !villainRaised && (spot.scenario === 'vs-open' || heroOpened)) {
+    if (next.seat === villainSeat && !villainRaised && (spot.scenario === 'vs-open' || spot.scenario === 'vs-limp' || heroOpened)) {
       const to = spot.scenario === 'vs-open' ? spot.openTo : spot.threeBetTo;
-      hand.actions.push({ seat: villainSeat, type: 'raise', to: to ?? 0 });
+      hand.actions.push(spot.scenario === 'vs-limp' ? { seat: villainSeat, type: 'call' } : { seat: villainSeat, type: 'raise', to: to ?? 0 });
       villainRaised = true;
       continue;
     }

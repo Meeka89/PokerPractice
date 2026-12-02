@@ -110,13 +110,13 @@ describe('drill progress', () => {
     store.recordDrillResult(drill({ cards: ['7c', '2d'], action: fold }), '5');
     store.recordDrillResult(drill({ cards: ['As', 'Ad'], action: fold }), 'dep'); // AA fold: departure
 
-    const chart = store.getChart('starter-cash-btn-vs-co')!.chart;
-    store.saveChart({ ...chart, name: 'Renamed' }, 'rename', 1);
-    store.recordDrillResult(drill({ chartRevision: 2 }), '6');
+    const current = store.getChart('starter-cash-btn-vs-co')!;
+    const renamed = store.saveChart({ ...current.chart, name: 'Renamed' }, 'rename', current.revision);
+    store.recordDrillResult(drill({ chartRevision: renamed.revision }), '6');
 
     expect(store.drillProgress()).toEqual([
       expect.objectContaining({ chartRevision: 1, chartName: 'BTN vs CO open', supported: 5, actionDepartures: 1, sizingDepartures: 0 }),
-      expect.objectContaining({ chartRevision: 2, chartName: 'Renamed', supported: 1, actionDepartures: 0, sizingDepartures: 0 }),
+      expect.objectContaining({ chartRevision: renamed.revision, chartName: 'Renamed', supported: 1, actionDepartures: 0, sizingDepartures: 0 }),
     ]);
   });
 

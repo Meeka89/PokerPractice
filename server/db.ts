@@ -7,15 +7,39 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { migrateHand, migrateSettings } from '../src/engine/hand.ts';
 import { stakesLabel } from '../src/engine/money.ts';
 import { replayHand } from '../src/engine/replay.ts';
-import type { GameSettings, HandRecord, Preset } from '../src/engine/types.ts';
+import type { GameSettings, HandAction, HandRecord, Preset } from '../src/engine/types.ts';
 import { cardLabel } from '../src/engine/cards.ts';
-import { gradeAction, makeOption, optionKey, type Chart, type ChartRevision } from '../src/engine/charts.ts';
+import { gradeAction, makeOption, optionKey, referenceTableSizes, type Chart, type ChartRevision } from '../src/engine/charts.ts';
 import { preflopDecisions, type PreflopDecision } from '../src/engine/decisions.ts';
+import { observeHand, type ObservedHand } from '../src/engine/observed.ts';
+import { practiceResult, type PracticeResult } from '../src/engine/practiceResults.ts';
 import { buildDrillHand, drillActionProblem } from '../src/engine/drill.ts';
 import { starterCharts } from '../src/engine/starterCharts.ts';
+import { lowStakesCharts } from '../src/engine/lowStakesCharts.ts';
+import { tournamentStackCharts } from '../src/engine/tournamentStackCharts.ts';
+import { headsUpCharts } from '../src/engine/headsUpCharts.ts';
+import { headsUpTournamentCharts } from '../src/engine/headsUpTournamentCharts.ts';
+import { sevenMaxTournamentCharts, withSevenMaxCallRanges } from '../src/engine/sevenMaxTournamentCharts.ts';
+import { SEVEN_MAX_CALL_RANGES } from '../src/engine/sevenMaxTournamentCalls.ts';
+import { sevenMaxDeepTournamentCharts } from '../src/engine/sevenMaxDeepTournamentCharts.ts';
+import { SEVEN_MAX_35_CALL_RANGES } from '../src/engine/sevenMax35TournamentCalls.ts';
+import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput } from '../src/engine/icmPractice.ts';
+import { legacyChartReference, reviewsForReplay } from '../src/engine/practiceReview.ts';
+import { randomSeed } from '../src/engine/drill.ts';
+import {
+  actInTournament, dealTournamentHand, newTournament, tournamentSummary, tournamentView,
+  type Tournament, type TournamentConfig, type TournamentProfiles, type TournamentSummary, type TournamentView,
+} from '../src/engine/tournament.ts';
+import type { TournamentBankrollSettings } from '../src/engine/tournamentBankroll.ts';
+import { exportTournamentHandsForReview } from '../src/engine/handExport.ts';
+import { reviewTournamentHands, type TournamentHandSelection, type TournamentReviewHand } from '../src/engine/tournamentReview.ts';
+import { defaultProfiles, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
+import { OPPONENT_LABEL } from '../src/engine/sim.ts';
+import { OPPONENT_TYPES } from '../src/engine/types.ts';
 import type { DrillAttempt, DrillCount, DrillProgress, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
 
 export class ConflictError extends Error {}
@@ -23,6 +47,39 @@ export class NotFoundError extends Error {}
 export class InvalidDrillError extends Error {}
 
 type Migration = string | ((db: DatabaseSync) => void);
+
+function installStudyCharts(db: DatabaseSync, charts: Chart[], originals: Chart[], notes: { insert: string; update: string },
+  previousSeed: (row: { id: string; revision: number; note: string }) => boolean) {
+  const rows = db.prepare(`SELECT c.id, c.created_at, c.deleted_at, c.revision, r.data, r.note
+    FROM charts c JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision`).all() as
+    { id: string; created_at: string; deleted_at: string | null; revision: number; data: string; note: string }[];
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const originalById = new Map(originals.map((chart) => [chart.id, chart]));
+  const key = ({ gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo }: Chart['spot']) =>
+    JSON.stringify([gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo]);
+  const occupied = new Set(rows.filter((row) => !row.deleted_at).map((row) => key((JSON.parse(row.data) as Chart).spot)));
+  const content = ({ name, spot, options, frequencies, provenance }: Chart) => ({ name, spot, options, frequencies, provenance });
+  const insert = db.prepare('INSERT INTO charts (id, created_at, updated_at, revision, data) VALUES (?,?,?,1,?)');
+  const update = db.prepare('UPDATE charts SET updated_at=?, revision=?, data=? WHERE id=?');
+  const revisionRow = db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)');
+  for (const chart of charts) {
+    const row = byId.get(chart.id);
+    if (row) {
+      const original = originalById.get(chart.id);
+      if (row.deleted_at || !original || !previousSeed(row)) continue;
+      const current = content(JSON.parse(row.data));
+      if (!isDeepStrictEqual(current, content(original)) || isDeepStrictEqual(current, content(chart))) continue;
+      const data = JSON.stringify({ ...chart, createdAt: row.created_at });
+      update.run(chart.updatedAt, row.revision + 1, data, chart.id);
+      revisionRow.run(chart.id, row.revision + 1, chart.updatedAt, notes.update, data);
+    } else if (!occupied.has(key(chart.spot))) {
+      const data = JSON.stringify(chart);
+      insert.run(chart.id, chart.createdAt, chart.updatedAt, data);
+      revisionRow.run(chart.id, 1, chart.updatedAt, notes.insert, data);
+      occupied.add(key(chart.spot));
+    }
+  }
+}
 
 const MIGRATIONS: Migration[] = [
   // 1: hands, hand revisions, presets
@@ -124,6 +181,89 @@ const MIGRATIONS: Migration[] = [
   'ALTER TABLE drill_attempts ADD COLUMN archived_at TEXT',
   // 6: retry chains are walked by retry_of when a hand is answered correctly.
   'CREATE INDEX IF NOT EXISTS drill_attempts_retry_of ON drill_attempts (retry_of)',
+  // 7: simulated opponent types with revisions, seeded with the three defaults.
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS opponent_profiles (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS opponent_profile_revisions (
+        profile_id TEXT NOT NULL REFERENCES opponent_profiles(id), revision INTEGER NOT NULL, saved_at TEXT NOT NULL, note TEXT NOT NULL, data TEXT NOT NULL,
+        PRIMARY KEY (profile_id, revision));
+      CREATE INDEX IF NOT EXISTS hands_source_hand_id ON hands (source_hand_id);`);
+    const now = new Date().toISOString();
+    for (const p of defaultProfiles(now)) {
+      const data = JSON.stringify(p);
+      db.prepare('INSERT OR IGNORE INTO opponent_profiles (id, revision, updated_at, data) VALUES (?,1,?,?)').run(p.id, now, data);
+      db.prepare('INSERT OR IGNORE INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,1,?,?,?)').run(p.id, now, 'Default assumptions', data);
+    }
+  },
+  // 8: expand the starter library and append revisions to unedited starter charts.
+  (db) => {
+    const now = new Date().toISOString();
+    installStudyCharts(db, lowStakesCharts(now), starterCharts(now), { insert: 'Low-stakes study starter', update: 'Low-stakes study update' },
+      (row) => (row.revision === 1 && row.note === 'Illustrative starter range') ||
+        (row.id === 'starter-mtt-bb-vs-btn' && row.revision === 2 && row.note === 'Adjusted the all-in size for the big-blind ante'));
+  },
+  // 9: add the 5, 10, 15, and 20 BB tournament groups as new chart revisions.
+  (db) => {
+    const now = new Date().toISOString();
+    installStudyCharts(db, tournamentStackCharts(now), lowStakesCharts(now), { insert: 'Tournament stack study starter', update: 'Tournament stack study update' },
+      (row) => row.revision === 1 && row.note === 'Low-stakes study starter');
+  },
+  // 10: seed the two-player cash and tournament charts.
+  (db) => {
+    installStudyCharts(db, headsUpCharts(new Date().toISOString()), [], { insert: 'Heads-up study starter', update: '' }, () => false);
+  },
+  // 11: add the heads-up tournament limp and raise lines at 15, 20, and 25 BB.
+  (db) => {
+    installStudyCharts(db, headsUpTournamentCharts(new Date().toISOString()), [], { insert: 'Heads-up tournament study starter', update: '' }, () => false);
+  },
+  // 12: add seven-handed tournament study charts as independent revisions.
+  (db) => {
+    const charts = withSevenMaxCallRanges(sevenMaxTournamentCharts(new Date().toISOString()), SEVEN_MAX_CALL_RANGES);
+    installStudyCharts(db, charts, [], { insert: '7-max tournament study starter', update: '' }, () => false);
+  },
+  // 13: add the 50 and 100 BB seven-handed tournament charts.
+  (db) => {
+    installStudyCharts(db, sevenMaxDeepTournamentCharts(new Date().toISOString(), [50, 100]), [],
+      { insert: '7-max deep tournament study starter', update: '' }, () => false);
+  },
+  // 14: add the 35 BB opening, defense, re-raise and blind-shove lines.
+  (db) => {
+    const charts = withSevenMaxCallRanges(sevenMaxDeepTournamentCharts(new Date().toISOString(), [35]), SEVEN_MAX_35_CALL_RANGES);
+    installStudyCharts(db, charts, [], { insert: '7-max 35 BB tournament study starter', update: '' }, () => false);
+  },
+  // 15: retain the inputs and reference used for each payout practice decision.
+  `CREATE TABLE IF NOT EXISTS icm_attempts (
+    id TEXT PRIMARY KEY,
+    saved_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  );`,
+  // 16: retain each tournament and the live hand needed to resume play.
+  `CREATE TABLE IF NOT EXISTS tournaments (
+    id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  );`,
+  // 17: keep the simulated opening balance and the player's buy-in target in the backup.
+  `CREATE TABLE IF NOT EXISTS tournament_bankroll (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    opening_cents INTEGER,
+    target_buy_ins INTEGER
+  );`,
+  // 18: enable contextual play for new hands and retain the legacy policy for pinned profile revisions.
+  (db) => {
+    const rows = db.prepare('SELECT id, revision, data FROM opponent_profiles').all() as { id: string; revision: number; data: string }[];
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const profile = JSON.parse(row.data) as OpponentProfile;
+      if (profile.policyVersion === 2) continue;
+      const data = JSON.stringify({ ...profile, policyVersion: 2, updatedAt: now });
+      const revision = row.revision + 1;
+      db.prepare('UPDATE opponent_profiles SET revision = ?, updated_at = ?, data = ? WHERE id = ?').run(revision, now, data, row.id);
+      db.prepare('INSERT INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
+        .run(row.id, revision, now, 'Contextual bets and calls', data);
+    }
+  },
 ];
 
 interface StoredAttempt {
@@ -150,6 +290,14 @@ export interface HandSummary {
   issueCount: number;
   actionCount: number;
   hasDecisionPoint: boolean;
+  /** For practice hands: the logged hand they started from. */
+  sourceHandId: string | null;
+  /** For simulated hands: opponent types faced, e.g. "Rookie". */
+  opponentTypes: string[];
+  /** Hero's net result in units when the hand is over and resolved. */
+  heroNet: number | null;
+  bigBlind: number;
+  tournamentId: string | null;
 }
 
 export class Store {
@@ -190,6 +338,133 @@ export class Store {
     this.db.close();
   }
 
+  listIcmAttempts(): IcmAttempt[] {
+    const rows = this.db.prepare('SELECT data FROM icm_attempts ORDER BY saved_at DESC, rowid DESC LIMIT 50').all() as { data: string }[];
+    return rows.map((row) => JSON.parse(row.data) as IcmAttempt);
+  }
+
+  listTournaments(): TournamentSummary[] {
+    const rows = this.db.prepare('SELECT data FROM tournaments ORDER BY updated_at DESC, rowid DESC').all() as { data: string }[];
+    return rows.map((row) => tournamentSummary(JSON.parse(row.data) as Tournament));
+  }
+
+  getTournamentBankroll(): TournamentBankrollSettings {
+    const saved = this.db.prepare('SELECT opening_cents AS opening, target_buy_ins AS targetBuyIns FROM tournament_bankroll WHERE id = 1').get();
+    return saved ? saved as unknown as TournamentBankrollSettings : { opening: null, targetBuyIns: null };
+  }
+
+  saveTournamentBankroll(settings: TournamentBankrollSettings): TournamentBankrollSettings {
+    this.db.prepare(`INSERT INTO tournament_bankroll (id, opening_cents, target_buy_ins) VALUES (1, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET opening_cents = excluded.opening_cents, target_buy_ins = excluded.target_buy_ins`)
+      .run(settings.opening, settings.targetBuyIns);
+    return settings;
+  }
+
+  private loadTournament(id: string): { tournament: Tournament; revision: number } | null {
+    const row = this.db.prepare('SELECT data, revision FROM tournaments WHERE id = ?').get(id) as { data: string; revision: number } | undefined;
+    return row ? { tournament: JSON.parse(row.data) as Tournament, revision: row.revision } : null;
+  }
+
+  getTournament(id: string): TournamentView | null {
+    const row = this.loadTournament(id);
+    return row ? tournamentView(row.tournament, row.revision) : null;
+  }
+
+  private readTournamentHands(history: Tournament['history']): TournamentReviewHand[] {
+    return history.map(({ id, number, net }) => ({ id, number, net, record: this.getHand(id)?.hand ?? null }));
+  }
+
+  tournamentReview(id: string) {
+    const saved = this.loadTournament(id);
+    return saved ? reviewTournamentHands(this.readTournamentHands(saved.tournament.history)) : null;
+  }
+
+  tournamentHandExport(id: string, selection: TournamentHandSelection): string | null {
+    const saved = this.loadTournament(id);
+    if (!saved) return null;
+    const { config, history } = saved.tournament;
+    const chosen = history.filter(({ net }) => selection === 'won' ? net > 0 : net < 0);
+    return exportTournamentHandsForReview(config.name, selection, this.readTournamentHands(chosen));
+  }
+
+  private tournamentProfiles(revisions?: Tournament['profiles']): TournamentProfiles {
+    return Object.fromEntries(OPPONENT_TYPES.map((type) => {
+      const profile = this.getProfile(type, revisions?.[type]);
+      if (!profile) throw new Error('The saved tournament opponent profile could not be loaded.');
+      return [type, profile];
+    })) as TournamentProfiles;
+  }
+
+  startTournament(id: string, config: TournamentConfig): TournamentView {
+    const existing = this.loadTournament(id);
+    if (existing) {
+      if (!isDeepStrictEqual(existing.tournament.config, config)) throw new ConflictError('This tournament is already saved with different settings.');
+      return tournamentView(existing.tournament, existing.revision);
+    }
+    const profiles = this.tournamentProfiles();
+    const tournament = newTournament(id, randomSeed(), config, profiles);
+    const hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    return this.transaction(() => {
+      this.db.prepare('INSERT INTO tournaments (id, revision, updated_at, data) VALUES (?, 1, ?, ?)')
+        .run(id, new Date().toISOString(), JSON.stringify(tournament));
+      if (hand) this.writeHand(hand);
+      return tournamentView(tournament, 1);
+    });
+  }
+
+  playTournament(id: string, revision: number, action: HandAction | null): TournamentView {
+    const row = this.loadTournament(id);
+    if (!row) throw new NotFoundError('Tournament not found.');
+    if (row.revision !== revision) throw new ConflictError('The tournament has moved on. Reload the current decision.');
+    const { tournament } = row;
+    const profiles = this.tournamentProfiles(tournament.profiles);
+    const hand = action
+      ? actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament))
+      : dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    return this.transaction(() => {
+      const updated = this.db.prepare('UPDATE tournaments SET revision = ?, updated_at = ?, data = ? WHERE id = ? AND revision = ?')
+        .run(revision + 1, new Date().toISOString(), JSON.stringify(tournament), id, revision);
+      if (updated.changes !== 1) throw new ConflictError('The tournament has moved on. Reload the current decision.');
+      if (hand) this.writeHand(hand);
+      return tournamentView(tournament, revision + 1);
+    });
+  }
+
+  private tournamentHandCharts(tournament: Tournament): ChartRevision[] {
+    const current = tournament.current;
+    if (!current) return [];
+    const references = current.chartRefs.map(({ id, revision }) => {
+      const chart = this.getChart(id, revision);
+      if (!chart) throw new Error('A saved chart revision could not be loaded.');
+      return chart;
+    });
+    const fallbacks = referenceTableSizes('tournament', current.sim.hand.settings.tableSize).slice(1)
+      .filter((size) => !references.some(({ chart }) => chart.spot.tableSize === size));
+    if (!fallbacks.length) return references;
+    // An in-progress hand created before short-handed coverage needs its reference pinned once.
+    const added = this.listCharts().filter(({ chart }) =>
+      chart.spot.gameType === 'tournament' && fallbacks.includes(chart.spot.tableSize));
+    current.chartRefs.push(...added.map(({ chart, revision }) => ({ id: chart.id, revision })));
+    return [...references, ...added];
+  }
+
+  recordIcmAttempt(id: string, choice: IcmChoice, input: IcmPracticeInput): IcmAttempt {
+    if (choice !== 'fold' && choice !== (input.mode ?? 'call')) throw new InvalidDrillError('Choose an action available for this payout practice spot.');
+    const existing = this.db.prepare('SELECT data FROM icm_attempts WHERE id = ?').get(id) as { data: string } | undefined;
+    if (existing) {
+      const attempt = JSON.parse(existing.data) as IcmAttempt;
+      if (attempt.choice !== choice || !isDeepStrictEqual(attempt.input, input)) {
+        throw new ConflictError('This payout practice attempt was already saved with a different decision.');
+      }
+      return attempt;
+    }
+    const result = reviewIcmSpot(input);
+    if (!result.review) throw new InvalidDrillError(result.error);
+    const attempt = { id, savedAt: new Date().toISOString(), choice, input, review: result.review };
+    this.db.prepare('INSERT INTO icm_attempts (id, saved_at, data) VALUES (?, ?, ?)').run(id, attempt.savedAt, JSON.stringify(attempt));
+    return attempt;
+  }
+
   listHands(): HandSummary[] {
     const rows = this.db
       .prepare('SELECT data, revision FROM hands WHERE deleted_at IS NULL ORDER BY COALESCE(played_at, created_at) DESC, updated_at DESC')
@@ -204,8 +479,39 @@ export class Store {
     return row ? { hand: migrateHand(JSON.parse(row.data)), revision: row.revision } : null;
   }
 
+  handDecisionReviews(id: string) {
+    const saved = this.getHand(id);
+    if (!saved) return null;
+    const { hand, revision } = saved;
+    const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
+    const profiles = Object.fromEntries((origin?.opponents ?? []).flatMap(({ type, profileRevision }) => {
+      const profile = this.getProfile(type, profileRevision);
+      return profile ? [[type, profile]] : [];
+    }));
+    const opponentCharts = (origin?.opponentChartActions ?? []).flatMap((ref) => {
+      const chart = this.getChart(ref.chartId, ref.chartRevision);
+      return chart ? [chart] : [];
+    });
+    const startingChart = origin?.start.kind === 'chart'
+      ? this.getChart(origin.start.chartId, origin.start.chartRevision) ?? undefined : undefined;
+    const archive = this.db.prepare(`SELECT data, revision, saved_at, note FROM chart_revisions
+      WHERE revision = ? AND json_extract(data, '$.name') = ?`);
+    const legacy = (hand.decisionReviews ?? []).flatMap((review) => {
+      const ref = legacyChartReference(review);
+      if (!ref) return [];
+      const rows = archive.all(ref.revision, ref.name) as Parameters<Store['toRevision']>[0][];
+      return rows.map((row) => this.toRevision(row));
+    });
+    const legacyCharts = [...new Map(legacy.map((ref) => [`${ref.chart.id}:${ref.revision}`, ref])).values()];
+    return { revision, reviews: reviewsForReplay(hand, { charts: this.listCharts(), profiles, opponentCharts, startingChart }, legacyCharts) };
+  }
+
   /** Inserts or updates a hand and appends a revision. */
   saveHand(input: HandRecord): { hand: HandRecord; revision: number } {
+    return this.transaction(() => this.writeHand(input));
+  }
+
+  private writeHand(input: HandRecord): { hand: HandRecord; revision: number } {
     const now = new Date().toISOString();
     const existing = this.db.prepare('SELECT revision, created_at FROM hands WHERE id = ?').get(input.id) as
       | { revision: number; created_at: string }
@@ -213,24 +519,17 @@ export class Store {
     const hand: HandRecord = { ...input, createdAt: existing?.created_at ?? input.createdAt ?? now, updatedAt: now };
     const revision = (existing?.revision ?? 0) + 1;
     const data = JSON.stringify(hand);
-    const sourceId = hand.origin.kind === 'practice' ? hand.origin.sourceHandId : null;
-    this.db.exec('BEGIN');
-    try {
-      if (existing) {
-        this.db
-          .prepare('UPDATE hands SET origin_kind=?, source_hand_id=?, game_type=?, played_at=?, updated_at=?, deleted_at=NULL, revision=?, data=? WHERE id=?')
-          .run(hand.origin.kind, sourceId, hand.settings.game.type, hand.playedAt, now, revision, data, hand.id);
-      } else {
-        this.db
-          .prepare('INSERT INTO hands (id, origin_kind, source_hand_id, game_type, played_at, created_at, updated_at, revision, data) VALUES (?,?,?,?,?,?,?,?,?)')
-          .run(hand.id, hand.origin.kind, sourceId, hand.settings.game.type, hand.playedAt, hand.createdAt, now, revision, data);
-      }
-      this.db.prepare('INSERT INTO hand_revisions (hand_id, revision, saved_at, data) VALUES (?,?,?,?)').run(hand.id, revision, now, data);
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
+    const sourceId = sourceHandId(hand);
+    if (existing) {
+      this.db
+        .prepare('UPDATE hands SET origin_kind=?, source_hand_id=?, game_type=?, played_at=?, updated_at=?, deleted_at=NULL, revision=?, data=? WHERE id=?')
+        .run(hand.origin.kind, sourceId, hand.settings.game.type, hand.playedAt, now, revision, data, hand.id);
+    } else {
+      this.db
+        .prepare('INSERT INTO hands (id, origin_kind, source_hand_id, game_type, played_at, created_at, updated_at, revision, data) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(hand.id, hand.origin.kind, sourceId, hand.settings.game.type, hand.playedAt, hand.createdAt, now, revision, data);
     }
+    this.db.prepare('INSERT INTO hand_revisions (hand_id, revision, saved_at, data) VALUES (?,?,?,?)').run(hand.id, revision, now, data);
     return { hand, revision };
   }
 
@@ -261,6 +560,49 @@ export class Store {
 
   deletePreset(id: string): boolean {
     return Number(this.db.prepare('DELETE FROM presets WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /* ---------------- Opponent types ---------------- */
+
+  private toProfileRevision(row: { data: string; revision: number; saved_at: string; note: string }): ProfileRevision {
+    return { profile: JSON.parse(row.data) as OpponentProfile, revision: row.revision, savedAt: row.saved_at, note: row.note };
+  }
+
+  listProfiles(): ProfileRevision[] {
+    const rows = this.db.prepare(`SELECT r.data, r.revision, r.saved_at, r.note FROM opponent_profiles p
+      JOIN opponent_profile_revisions r ON r.profile_id = p.id AND r.revision = p.revision`).all() as { data: string; revision: number; saved_at: string; note: string }[];
+    const order = OPPONENT_TYPES as string[];
+    return rows.map((r) => this.toProfileRevision(r)).sort((a, b) => order.indexOf(a.profile.id) - order.indexOf(b.profile.id));
+  }
+
+  getProfile(id: string, revision?: number): ProfileRevision | null {
+    const row = (revision === undefined
+      ? this.db.prepare(`SELECT r.data, r.revision, r.saved_at, r.note FROM opponent_profiles p
+          JOIN opponent_profile_revisions r ON r.profile_id = p.id AND r.revision = p.revision WHERE p.id = ?`).get(id)
+      : this.db.prepare('SELECT data, revision, saved_at, note FROM opponent_profile_revisions WHERE profile_id = ? AND revision = ?').get(id, revision)) as
+      { data: string; revision: number; saved_at: string; note: string } | undefined;
+    return row ? this.toProfileRevision(row) : null;
+  }
+
+  profileRevisions(id: string): { revision: number; savedAt: string; note: string }[] {
+    return (this.db.prepare('SELECT revision, saved_at, note FROM opponent_profile_revisions WHERE profile_id = ? ORDER BY revision DESC').all(id) as
+      { revision: number; saved_at: string; note: string }[]).map((r) => ({ revision: r.revision, savedAt: r.saved_at, note: r.note }));
+  }
+
+  /** Saves a new revision of an opponent type; `baseRevision` must be the current one. */
+  saveProfile(input: OpponentProfile, note: string, baseRevision: number): ProfileRevision {
+    const current = this.db.prepare('SELECT revision FROM opponent_profiles WHERE id = ?').get(input.id) as { revision: number } | undefined;
+    if (!current) throw new NotFoundError(`Opponent type ${input.id} not found`);
+    if (current.revision !== baseRevision) throw new ConflictError(`This opponent type is now at revision ${current.revision}; reload it before saving`);
+    const now = new Date().toISOString();
+    const profile: OpponentProfile = { ...input, policyVersion: 2, updatedAt: now };
+    const revision = current.revision + 1;
+    const data = JSON.stringify(profile);
+    this.transaction(() => {
+      this.db.prepare('UPDATE opponent_profiles SET revision = ?, updated_at = ?, data = ? WHERE id = ?').run(revision, now, data, profile.id);
+      this.db.prepare('INSERT INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)').run(profile.id, revision, now, note, data);
+    });
+    return { profile, revision, savedAt: now, note };
   }
 
   /* ---------------- Charts ---------------- */
@@ -455,11 +797,23 @@ export class Store {
     return rows.flatMap((r) => preflopDecisions(migrateHand(JSON.parse(r.data))));
   }
 
-  private transaction(fn: () => void) {
+  observedHands(): ObservedHand[] {
+    const rows = this.db.prepare('SELECT data FROM hands WHERE deleted_at IS NULL ORDER BY COALESCE(played_at, created_at) DESC, id').all() as { data: string }[];
+    return rows.map((row) => observeHand(migrateHand(JSON.parse(row.data)))).filter((hand) => hand !== null);
+  }
+
+  practiceResults(): PracticeResult[] {
+    const rows = this.db.prepare(`SELECT data FROM hands WHERE deleted_at IS NULL AND origin_kind IN ('simulated', 'practice')
+      ORDER BY created_at, rowid`).all() as { data: string }[];
+    return rows.map((row) => practiceResult(migrateHand(JSON.parse(row.data)))).filter((result) => result !== null);
+  }
+
+  private transaction<T>(fn: () => T): T {
     this.db.exec('BEGIN');
     try {
-      fn();
+      const result = fn();
       this.db.exec('COMMIT');
+      return result;
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
@@ -485,5 +839,16 @@ export function summarize(hand: HandRecord, revision: number): HandSummary {
     issueCount: rep.issues.filter((i) => i.level === 'error').length + rep.setupErrors.length,
     actionCount: hand.actions.length,
     hasDecisionPoint: hand.decisionPoint !== null,
+    sourceHandId: sourceHandId(hand),
+    opponentTypes: hand.origin.kind === 'simulated' ? [...new Set(hand.origin.opponents.map((o) => OPPONENT_LABEL[o.type]))] : [],
+    heroNet: rep.outcome?.net?.[hand.heroSeat] ?? null,
+    bigBlind: hand.settings.blinds.bb,
+    tournamentId: hand.origin.kind === 'simulated' && hand.origin.start.kind === 'tournament' ? hand.origin.start.tournamentId : null,
   };
+}
+
+function sourceHandId(hand: HandRecord): string | null {
+  if (hand.origin.kind === 'practice') return hand.origin.sourceHandId;
+  if (hand.origin.kind === 'simulated' && hand.origin.start.kind === 'hand') return hand.origin.start.sourceHandId;
+  return null;
 }

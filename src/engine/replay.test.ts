@@ -35,7 +35,7 @@ describe('positions and preflop order', () => {
 
   it('heads-up: button posts the small blind and acts first preflop, last postflop', () => {
     const h = hand({ ...cash, tableSize: 2 }, {
-      seats: [{ seat: 1, name: '', stack: 500 }, { seat: 2, name: '', stack: 500 }],
+      seats: [{ seat: 1, name: '', stack: 500, type: 'unknown' as const }, { seat: 2, name: '', stack: 500, type: 'unknown' as const }],
       buttonSeat: 1, heroSeat: 1,
     });
     const rep = replayHand({ ...h, actions: [c(1), k(2)], board: ['As', 'Kd', '2c'] });
@@ -185,7 +185,7 @@ describe('all-ins, side pots, and reopening', () => {
   it('an incomplete all-in raise does not reopen raising for a player who acted', () => {
     // Flop: SB bets 100, BB all-in for 150 (incomplete), SB may only call or fold.
     const h = hand({ ...cash, tableSize: 3 }, {
-      seats: [{ seat: 1, name: '', stack: 1000 }, { seat: 2, name: '', stack: 160 }, { seat: 3, name: '', stack: 1000 }],
+      seats: [{ seat: 1, name: '', stack: 1000, type: 'unknown' as const }, { seat: 2, name: '', stack: 160, type: 'unknown' as const }, { seat: 3, name: '', stack: 1000, type: 'unknown' as const }],
       buttonSeat: 3,
       board: ['Ah', '7c', '2d'],
       actions: [c(3), c(1), k(2), b(1, 100), r(2, 155), c(3)],
@@ -201,7 +201,7 @@ describe('all-ins, side pots, and reopening', () => {
 
   it('a player who checked may raise a short all-in opening bet', () => {
     const h = hand({ ...cash, tableSize: 3 }, {
-      seats: [{ seat: 1, name: '', stack: 1000 }, { seat: 2, name: '', stack: 8 }, { seat: 3, name: '', stack: 1000 }],
+      seats: [{ seat: 1, name: '', stack: 1000, type: 'unknown' as const }, { seat: 2, name: '', stack: 8, type: 'unknown' as const }, { seat: 3, name: '', stack: 1000, type: 'unknown' as const }],
       buttonSeat: 3,
       board: ['Ah', '7c', '2d'],
       actions: [c(3), c(1), k(2), k(1), b(2, 3), c(3)],

@@ -1,7 +1,8 @@
+import { useRef } from 'react';
 import { formatBB } from '../../engine/money.ts';
 import type { Pot, TableState } from '../../engine/replay.ts';
 import type { GameSettings, MaybeCard } from '../../engine/types.ts';
-import { CardFace } from './CardPicker.tsx';
+import { AnimationSpeedControl, TableCard, tablePlaces, useAnimationRate, useTableMotion } from './TableMotion.tsx';
 
 interface Props {
   state: TableState;
@@ -14,24 +15,36 @@ interface Props {
   revealOpponents: boolean;
   pots: Pot[];
   potTotal: number;
+  motion?: { id: string; step: number };
+  awards?: Record<number, number> | null;
 }
 
 /** Dark felt table. The hero sits at the bottom; positions are always labeled. */
-export function Table({ state, settings, buttonSeat, heroSeat, board, boardVisible, holeCards, revealOpponents, pots, potTotal }: Props) {
+export function Table({ state, settings, buttonSeat, heroSeat, board, boardVisible, holeCards, revealOpponents, pots, potTotal,
+  motion, awards = null }: Props) {
   const size = state.seats.length;
   const bb = settings.blinds.bb;
   const money = (u: number) => formatBB(u, bb);
+  const root = useRef<HTMLDivElement>(null);
+  const places = tablePlaces(size, heroSeat);
+  const dealer = places[buttonSeat].dealer;
+  const rate = useAnimationRate();
+  useTableMotion(root, motion ? { ...motion, state, button: buttonSeat, places, awards } : undefined);
   return (
     <div className="felt-wrap">
-      <div className="felt">
+      {motion && <div className="felt-controls"><AnimationSpeedControl /></div>}
+      <div className="felt" ref={root}>
+        {motion && <span className="table-deck" aria-hidden="true" />}
+        <span className="dealer table-dealer" title="Dealer button" aria-label={`Dealer button at seat ${buttonSeat}`}
+          style={{ left: `${dealer.x}%`, top: `${dealer.y}%`, transitionDuration: motion && rate ? `${220 / rate}ms` : '0ms' }}>D</span>
         <div className="felt-center">
           <div className="board" aria-label="Board">
             {[0, 1, 2, 3, 4].map((i) =>
-              i < boardVisible ? <CardFace key={i} card={i < board.length ? board[i] : undefined} /> : <span key={i} className="card card-slot-empty" />,
+              i < boardVisible ? <TableCard key={i} slot={`board-${i}`} card={board[i]} /> : <span key={i} className="card card-slot-empty" />,
             )}
           </div>
           <div className="pot">
-            Pot {money(potTotal)}
+            <span className="chip-stack" aria-hidden="true" /> Pot {money(potTotal)}
           </div>
           {pots.length > 1 && (
             <div className="side-pots">
@@ -44,25 +57,21 @@ export function Table({ state, settings, buttonSeat, heroSeat, board, boardVisib
           )}
         </div>
         {state.seats.map((s) => {
-          const offset = (s.seat - heroSeat + size) % size;
-          const angle = Math.PI / 2 + (offset / size) * Math.PI * 2;
-          const x = 50 + 44 * Math.cos(angle);
-          const y = 50 + 40 * Math.sin(angle);
-          const bx = 50 + 26 * Math.cos(angle);
-          const by = 50 + 22 * Math.sin(angle);
+          const { player, bet } = places[s.seat];
           const isHero = s.seat === heroSeat;
           const cards = holeCards[String(s.seat)];
           const showCards = isHero || revealOpponents;
           const toAct = state.toAct === s.seat;
+          const won = awards?.[s.seat] ?? 0;
           return (
             <div key={s.seat}>
               <div
-                className={`seat ${isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''} ${toAct ? 'to-act' : ''}`}
-                style={{ left: `${x}%`, top: `${y}%` }}
+                className={`seat ${isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''} ${toAct ? 'to-act' : ''} ${won > 0 ? 'seat-winner' : ''}`}
+                data-table-seat={s.seat}
+                style={{ left: `${player.x}%`, top: `${player.y}%` }}
               >
                 <div className="seat-head">
                   <span className="pos-badge">{s.position}</span>
-                  {s.seat === buttonSeat && <span className="dealer" title="Dealer button">D</span>}
                   <span className="seat-name">{isHero ? 'Hero' : s.name || `Seat ${s.seat}`}</span>
                 </div>
                 <div className="seat-cards">
@@ -70,25 +79,31 @@ export function Table({ state, settings, buttonSeat, heroSeat, board, boardVisib
                     <span className="tag">Folded</span>
                   ) : (
                     <>
-                      <CardFace small card={cards?.[0] ?? null} hidden={!showCards} />
-                      <CardFace small card={cards?.[1] ?? null} hidden={!showCards} />
+                      <TableCard slot={`${s.seat}-0`} small card={cards?.[0] ?? null} hidden={!showCards} />
+                      <TableCard slot={`${s.seat}-1`} small card={cards?.[1] ?? null} hidden={!showCards} />
                     </>
                   )}
                 </div>
                 <div className="seat-stack">
-                  {s.stack === null ? <span title="Stack not recorded">Stack unknown</span> : money(s.stack)}
+                  {s.stack === null ? <span title="Stack not recorded">Stack unknown</span>
+                    : <><span className="chip-stack" aria-hidden="true" /> {money(s.stack + won)}</>}
                 </div>
-                {s.allIn && <span className="tag tag-allin">All-in</span>}
-                {toAct && <span className="tag tag-act">To act</span>}
+                <div className="seat-status">
+                  {won > 0 ? <span className="tag tag-won" title="Pot awarded">+{money(won)}</span> : <>
+                    {s.allIn && !awards && <span className="tag tag-allin">All-in</span>}
+                    {toAct && <span className="tag tag-act">To act</span>}
+                  </>}
+                </div>
               </div>
-              {s.street > 0 && (
-                <div className="chips" style={{ left: `${bx}%`, top: `${by}%` }} title="Committed this street">
-                  {money(s.street)}
+              {s.street > 0 && !awards && (
+                <div className="chips" style={{ left: `${bet.x}%`, top: `${bet.y}%` }} title="Committed this street">
+                  <span className="chip-stack" aria-hidden="true" /> {money(s.street)}
                 </div>
               )}
             </div>
           );
         })}
+        {motion && <div className="table-motion-layer" aria-hidden="true" />}
       </div>
     </div>
   );

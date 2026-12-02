@@ -6,6 +6,7 @@
 import { boardCardsForStreet, isCard } from './cards.ts';
 import { bbSeat, positionNames, sbSeat, seatAfter } from './positions.ts';
 import type { HandAction, HandRecord, MaybeCard, Street, Units } from './types.ts';
+import { contributions, outcomeSummary, resolveOutcome, type HandOutcome } from './showdown.ts';
 
 export type Phase = Street | 'showdown' | 'complete';
 
@@ -116,6 +117,8 @@ export interface Replay {
   setupErrors: string[];
   issues: Issue[];
   positions: Record<number, string>;
+  /** Chips each seat posted before any action or uncalled return. */
+  forcedPosts: Record<number, Units>;
   frames: Frame[];
   actions: ActionResult[];
   /** State after the last valid action. */
@@ -127,6 +130,8 @@ export interface Replay {
   status: HandStatus;
   /** True when the hand reached the street/decision but later play was not recorded. */
   unrecordedRemainder: boolean;
+  /** Who won and each seat's net result, once the hand is over. */
+  outcome: HandOutcome | null;
 }
 
 const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river'];
@@ -402,6 +407,7 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
     setupErrors,
     issues: [],
     positions,
+    forcedPosts: {},
     frames: [],
     actions: hand.actions.map((action, index) => ({
       index, action, status: 'blocked', message: 'Fix the table setup first', street: null, before: null, legal: null, added: 0, to: 0, allIn: false,
@@ -411,6 +417,7 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
     boardMissing: 0,
     status: 'invalid',
     unrecordedRemainder: false,
+    outcome: null,
   };
   if (setupErrors.length) return empty;
 
@@ -437,6 +444,7 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
   post(seatOf(state, sbS), sb, 'blind');
   post(seatOf(state, bbS), bb, 'blind');
   if (anteType === 'bb' && ante > 0) state.dead += post(seatOf(state, bbS), ante, 'deadAnte');
+  const forcedPosts = contributions(state, hand);
   state.toAct = nextToAct(state, bbS);
 
   const frames: Frame[] = [];
@@ -543,11 +551,14 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
   }
   const finished = state.phase === 'complete' || state.phase === 'showdown';
   const hasErrors = issues.some((i) => i.level === 'error');
+  const outcome = hasErrors ? null : resolveOutcome(hand, state);
+  if (outcome?.kind === 'showdown') frames[frames.length - 1].label = outcomeSummary(outcome, positions, fmt);
   return {
     ok: !hasErrors,
     setupErrors,
     issues,
     positions,
+    forcedPosts,
     frames,
     actions: results,
     final: clone(state),
@@ -555,6 +566,7 @@ export function replayHand(hand: HandRecord, fmt: (u: Units) => string = String)
     boardMissing: failed ? 0 : boardMissing,
     status: hasErrors ? 'invalid' : finished ? 'complete' : 'partial',
     unrecordedRemainder: !failed && !finished,
+    outcome,
   };
 }
 

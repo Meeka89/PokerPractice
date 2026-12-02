@@ -1,0 +1,125 @@
+import { boardCardsForStreet, isCard } from './cards.ts';
+import { actionForChartOption, classFrequencies, gradeAction, isAllIn, matchChart, rangeOptionForAction, uncoveredReason, type ChartRevision } from './charts.ts';
+import { preflopContext } from './decisions.ts';
+import { formatBB } from './money.ts';
+import { reviewPostflop, type DecisionReferences } from './postflopReview.ts';
+import { cardsToClass } from './range.ts';
+import { checkAction, replayHand, type Replay } from './replay.ts';
+import { UNITS_PER_BB, type Card, type HandAction, type HandRecord, type PracticeDecisionReview, type Street } from './types.ts';
+
+function actionLabel(action: HandAction, bb: number): string {
+  const verb = action.type[0].toUpperCase() + action.type.slice(1);
+  if (action.type === 'raise') return `${verb} to ${formatBB(action.to ?? 0, bb)}`;
+  if (action.type === 'bet') return `${verb} ${formatBB(action.to ?? 0, bb)}`;
+  return verb;
+}
+
+/** Uses the decision frame, which contains only the information available before the action. */
+export function reviewPracticeDecision(
+  hand: HandRecord, before: Replay, action: HandAction, references: DecisionReferences,
+): PracticeDecisionReview | null {
+  const state = before.final;
+  const legal = before.next;
+  if (!state || !legal || legal.seat !== hand.heroSeat || checkAction(state, legal, action, String)) return null;
+  const street = state.phase as Street;
+  const actionIndex = hand.actions.length;
+  const bb = hand.settings.blinds.bb;
+  const base = { actionIndex, street, chosen: actionLabel(action, bb) };
+  const cards = hand.holeCards[String(hand.heroSeat)];
+  const board = hand.board.slice(0, boardCardsForStreet(street));
+  if (!cards?.every(isCard) || board.length < boardCardsForStreet(street) || !board.every(isCard) ||
+      new Set([...cards, ...board]).size !== cards.length + board.length) {
+    return { ...base, kind: 'uncovered', frequency: null, alternatives: [], reference: 'Cards needed', explanation: 'Enter two distinct hero cards and all board cards through this street.' };
+  }
+
+  const hero = cards as [Card, Card];
+  if (street !== 'preflop') return { ...base, ...reviewPostflop(hand, before, action, hero, board, references) };
+
+  const { spot, situation } = preflopContext(hand, before.positions, state, hand.heroSeat, hand.actions);
+  const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
+  const start = origin?.start.kind === 'chart' && origin.firstHeroAction === actionIndex ? origin.start : null;
+  const pinned = start && [references.startingChart, ...references.charts].find((entry) =>
+    entry?.chart.id === start.chartId && entry.revision === start.chartRevision);
+  const charts = start ? pinned ? [pinned] : [] : references.charts;
+  const pool = charts.map((entry) => entry.chart);
+  const handClass = cardsToClass(...hero);
+  const match = spot && matchChart(pool, spot, (chart, depthDifference) => {
+    const frequencies = classFrequencies(chart, handClass);
+    return chart.options.every((option) => !frequencies[option.key] ||
+      !checkAction(state, legal, actionForChartOption(option, chart.spot, legal, bb, depthDifference), String));
+  });
+  const revision = charts.find((entry) => entry.chart === match?.chart);
+  if (!match || !revision || action.type === 'bet') {
+    const reason = start && !pinned ? 'The selected chart revision is unavailable' : !spot ? situation : matchChart(pool, spot)
+      ? 'The chart’s supported actions are unavailable with the actual stacks and betting rights'
+      : uncoveredReason(pool, spot);
+    return { ...base, kind: 'uncovered', frequency: null, alternatives: [], reference: 'Preflop chart unavailable', explanation: `${reason}.` };
+  }
+  const option = rangeOptionForAction(revision.chart, legal, action, bb, match.depthDifference ?? 0);
+  const chartSize = action.to === undefined ? null : action.to * UNITS_PER_BB / bb;
+  const grade = gradeAction(revision.chart, handClass, { kind: action.type, to: option?.to ?? chartSize }, option?.key ?? null);
+  const notes = [grade.explanation, revision.chart.provenance.note];
+  if (revision.chart.spot.tableSize !== hand.settings.tableSize) {
+    notes.push(`${hand.settings.tableSize}-player tournament uses the ${revision.chart.spot.tableSize}-max reference for ${revision.chart.spot.heroPosition}${revision.chart.spot.villainPosition ? ` vs ${revision.chart.spot.villainPosition}` : ''}.`);
+  }
+  if (match.depthDifference) {
+    notes.push(`Chart depth ${formatBB(revision.chart.spot.depth)}. Effective depth at the decision ${formatBB(revision.chart.spot.depth + match.depthDifference)}.`);
+  }
+  if (spot?.gameType === 'tournament') notes.push('Tournament reference uses chip EV.');
+  const alternatives = grade.options.filter((entry) => entry.frequency > 0).map((entry) => {
+    const chartOption = revision.chart.options.find((option) => option.key === entry.key)!;
+    if (!isAllIn(chartOption, revision.chart.spot)) return entry;
+    const amount = actionForChartOption(chartOption, revision.chart.spot, legal, bb, match.depthDifference ?? 0).to;
+    if (amount === undefined || amount === chartOption.to! * bb / UNITS_PER_BB) return entry;
+    notes.push(`The chart’s ${formatBB(chartOption.to!)} shove is sized to ${formatBB(amount, bb)} at this decision.`);
+    return { ...entry, label: amount === legal.maxTo ? `All-in (${formatBB(amount, bb)})` : `Raise to ${formatBB(amount, bb)}` };
+  });
+  return {
+    ...base, kind: 'chart', chart: { id: revision.chart.id, revision: revision.revision },
+    chosen: option && option.to !== chartSize ? base.chosen : grade.chosenLabel,
+    frequency: grade.chosenFrequency, alternatives,
+    reference: `${revision.chart.name} · chart revision ${revision.revision}`,
+    explanation: notes.filter(Boolean).join(' '),
+  };
+}
+
+export function legacyChartReference(review: PracticeDecisionReview): { name: string; revision: number } | null {
+  if (review.kind || review.street !== 'preflop') return null;
+  const match = /^(.*) · chart revision (\d+)$/.exec(review.reference);
+  return match ? { name: match[1], revision: Number(match[2]) } : null;
+}
+
+/** Review each recorded hero action in its own decision frame. Original saved grades stay on the record. */
+export function reviewsForReplay(
+  hand: HandRecord, references: DecisionReferences, legacyCharts: ChartRevision[] = [],
+): PracticeDecisionReview[] {
+  const saved = new Map(hand.decisionReviews?.map((review) => [review.actionIndex, review]));
+  const reviews: PracticeDecisionReview[] = [];
+  const replay = replayHand(hand);
+  for (const entry of replay.actions) {
+    if (entry.status !== 'ok' || !entry.street || entry.action.seat !== hand.heroSeat) continue;
+    const original = saved.get(entry.index);
+    if (original?.kind && !(original.kind === 'uncovered' && original.street === 'preflop')) {
+      reviews.push(original);
+      continue;
+    }
+    const spot = {
+      ...hand, actions: hand.actions.slice(0, entry.index), board: hand.board.slice(0, boardCardsForStreet(entry.street)),
+      holeCards: hand.holeCards[hand.heroSeat] ? { [hand.heroSeat]: hand.holeCards[hand.heroSeat] } : {},
+    };
+    const before = replayHand(spot);
+    const legacy = original && legacyChartReference(original);
+    const originalCharts = legacy ? legacyCharts.filter(({ chart, revision }) => chart.name === legacy.name && revision === legacy.revision) : [];
+    if (originalCharts.length === 1) {
+      const archived = reviewPracticeDecision(spot, before, entry.action, { ...references, charts: originalCharts });
+      if (archived?.kind === 'chart') { reviews.push(archived); continue; }
+    }
+    const review = reviewPracticeDecision(spot, before, entry.action, references);
+    if (!review) continue;
+    if (review.kind === 'chart' && review.chart?.id !== references.startingChart?.chart.id) {
+      review.reference = `Current library · ${review.reference}`;
+    }
+    reviews.push(review);
+  }
+  return reviews;
+}

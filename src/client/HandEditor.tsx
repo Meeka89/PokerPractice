@@ -3,7 +3,8 @@ import { boardCardsForStreet } from '../engine/cards.ts';
 import { BUILT_IN_PRESETS, CASH_STAKES, TOURNAMENT_BUY_INS, newHand, resizeTable } from '../engine/hand.ts';
 import { bbNumber, cashSmallBlindUnits, formatBB, formatDollars, parseBigBlinds, parseDollars, stakesLabel, stakesText } from '../engine/money.ts';
 import { checkAction, describeAction, replayHand, type ActionResult, type LegalOptions, type Replay } from '../engine/replay.ts';
-import type { ActionType, AnteType, CashStakes, GameSettings, HandAction, HandRecord, MaybeCard, Preset, Units } from '../engine/types.ts';
+import { OPPONENT_TYPES, type ActionType, type AnteType, type CashStakes, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType, type Preset, type Units } from '../engine/types.ts';
+import { OPPONENT_LABEL } from '../engine/sim.ts';
 import { api } from './api.ts';
 import { CardSlot } from './components/CardPicker.tsx';
 import { Table } from './components/Table.tsx';
@@ -173,7 +174,7 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
 
       <table className="seats">
         <thead>
-          <tr><th>Seat</th><th>Position</th><th>Button</th><th>Hero</th><th>Name</th><th>Starting stack</th><th>Hole cards</th></tr>
+          <tr><th>Seat</th><th>Position</th><th>Button</th><th>Hero</th><th>Name</th><th>Opponent type</th><th>Starting stack</th><th>Hole cards</th></tr>
         </thead>
         <tbody>
           {hand.seats.map((s) => {
@@ -191,6 +192,13 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
                 <td><input type="radio" name="button" aria-label={`Button on seat ${s.seat}`} checked={hand.buttonSeat === s.seat} onChange={() => update((h) => void (h.buttonSeat = s.seat))} /></td>
                 <td><input type="radio" name="hero" aria-label={`Hero in seat ${s.seat}`} checked={hand.heroSeat === s.seat} onChange={() => update((h) => void (h.heroSeat = s.seat))} /></td>
                 <td><input value={s.name} placeholder={s.seat === hand.heroSeat ? 'Hero' : 'optional'} style={{ width: 100 }} onChange={(e) => update((h) => void (h.seats[s.seat - 1].name = e.target.value))} /></td>
+                <td>
+                  {s.seat === hand.heroSeat ? <span className="muted">Hero</span> : (
+                    <select aria-label={`Seat ${s.seat} opponent type`} value={s.type} onChange={(e) => update((h) => void (h.seats[s.seat - 1].type = e.target.value as OpponentType))}>
+                      {OPPONENT_TYPES.map((t) => <option key={t} value={t}>{OPPONENT_LABEL[t]}</option>)}
+                    </select>
+                  )}
+                </td>
                 <td className="nowrap">
                   {s.stack === null ? (
                     <span className="unknown-pill">Unknown</span>
@@ -615,8 +623,16 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
   const update = (fn: (h: HandRecord) => void) => {
     if (saving) return;
     setHand((prev) => {
-      const next = structuredClone(prev as HandRecord);
+      if (!prev) return prev;
+      const next = structuredClone(prev);
       fn(next);
+      if (next.decisionReviews?.length || (next.origin.kind === 'simulated' && next.origin.opponentChartActions?.length)) {
+        const comparable = (h: HandRecord) => [h.settings, h.seats, h.heroSeat, h.buttonSeat, h.holeCards, h.board, h.actions];
+        if (JSON.stringify(comparable(next)) !== JSON.stringify(comparable(prev))) {
+          delete next.decisionReviews;
+          if (next.origin.kind === 'simulated') delete next.origin.opponentChartActions;
+        }
+      }
       return next;
     });
     setDirty(true);

@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { matchChart, scenarioLabel, type Chart, type ChartRevision, type Scenario } from '../engine/charts.ts';
+import { SCENARIOS, matchChart, scenarioLabel, type Chart, type ChartRevision } from '../engine/charts.ts';
 import type { PreflopDecision } from '../engine/decisions.ts';
-import { formatBB } from '../engine/money.ts';
+import { formatBB, parseBigBlinds } from '../engine/money.ts';
+import type { HandSample, ObservedHand } from '../engine/observed.ts';
 import { preflopOrder } from '../engine/positions.ts';
 import type { HandClass } from '../engine/range.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
 import { CALL_COLOR, FOLD_COLOR, RangeGrid } from './components/RangeGrid.tsx';
+import { BlindDefenseReport, observedDate, ObservedStats, replayDecisionHref } from './ObservedStats.tsx';
 
 const ACTIONS = [
   { kind: 'fold', label: 'Fold', short: 'F', color: FOLD_COLOR },
@@ -26,44 +28,53 @@ function actionText(d: PreflopDecision): string {
  * evidence only; the reference charts are separate and are not changed here.
  */
 export function ObservedPage() {
-  const [decisions, setDecisions] = useState<PreflopDecision[] | null>(null);
+  const [hands, setHands] = useState<ObservedHand[] | null>(null);
   const [charts, setCharts] = useState<ChartRevision[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [f, setF] = useState({ origin: 'real', gameType: 'all', hero: 'all', scenario: 'all', villain: 'all', minDepth: '', maxDepth: '' });
+  const [f, setF] = useState({ sample: 'real' as HandSample, gameType: 'all', hero: 'all', minDepth: '', maxDepth: '', after: '', before: '' });
+  const [g, setG] = useState({ scenario: 'all', villain: 'all' });
   const [cell, setCell] = useState<HandClass | null>(null);
 
   useEffect(() => {
-    Promise.all([api.listDecisions(), api.listCharts()]).then(([d, c]) => {
-      setDecisions(d);
+    Promise.all([api.observedHands(), api.listCharts()]).then(([h, c]) => {
+      setHands(h);
       setCharts(c);
     }, (e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
-  const filtered = useMemo(() => (decisions ?? []).filter((d) => {
-    if (f.origin !== 'all' && d.origin !== f.origin) return false;
-    if (f.gameType !== 'all' && d.gameType !== f.gameType) return false;
-    if (f.hero !== 'all' && d.heroPosition !== f.hero) return false;
-    if (f.scenario === 'uncovered' ? d.spot !== null : f.scenario !== 'all' && d.spot?.scenario !== f.scenario) return false;
-    if (f.villain !== 'all' && d.spot?.villainPosition !== f.villain) return false;
-    const min = Number(f.minDepth) * 100;
-    const max = Number(f.maxDepth) * 100;
-    if (f.minDepth && (d.depth === null || d.depth < min)) return false;
-    if (f.maxDepth && (d.depth === null || d.depth > max)) return false;
-    return true;
-  }), [decisions, f]);
+  const dates = useMemo(() => new Map((hands ?? []).map((hand) => [hand.id, observedDate(hand)])), [hands]);
+  const sample = useMemo(() => (hands ?? []).filter((hand) => {
+    const date = dates.get(hand.id);
+    return hand.sample === f.sample && (f.gameType === 'all' || hand.gameType === f.gameType) &&
+      (f.hero === 'all' || hand.heroPosition === f.hero) && (!f.after || (date && date >= f.after)) && (!f.before || (date && date <= f.before));
+  }), [hands, dates, f.sample, f.gameType, f.hero, f.after, f.before]);
+  const min = f.minDepth === '' ? null : parseBigBlinds(f.minDepth);
+  const max = f.maxDepth === '' ? null : parseBigBlinds(f.maxDepth);
+  const filterError = min?.ok === false || max?.ok === false ? 'Enter a stack depth in BB with at most two decimals.'
+    : min?.ok && max?.ok && min.units > max.units ? 'Min depth must be at or below max depth.'
+    : f.after && f.before && f.after > f.before ? 'Start date must be at or before end date.' : null;
+  const withinDepth = (depth: number | null) => !filterError &&
+    (!min?.ok || (depth !== null && depth >= min.units)) && (!max?.ok || (depth !== null && depth <= max.units));
+  const decisions = sample.flatMap((hand) => hand.decisions).filter((decision) => withinDepth(decision.depth));
+  const stats = sample.flatMap((hand) => hand.opportunities.filter((opportunity) => withinDepth(opportunity.depth)).map((opportunity) => ({ hand, opportunity })));
+  const filtered = decisions.filter((decision) =>
+    (g.scenario === 'uncovered' ? decision.spot === null : g.scenario === 'all' || decision.spot?.scenario === g.scenario) &&
+    (g.villain === 'all' || decision.spot?.villainPosition === g.villain));
 
-  const byClass = useMemo(() => {
-    const m = new Map<HandClass, PreflopDecision[]>();
-    filtered.forEach((d) => d.handClass && m.set(d.handClass, [...(m.get(d.handClass) ?? []), d]));
-    return m;
-  }, [filtered]);
+  const byClass = new Map<HandClass, PreflopDecision[]>();
+  for (const d of filtered) {
+    if (!d.handClass) continue;
+    const group = byClass.get(d.handClass) ?? [];
+    group.push(d);
+    byClass.set(d.handClass, group);
+  }
   const unknownCards = filtered.filter((d) => !d.handClass);
 
   if (error) return <div className="alert error">Could not load observed play: {error}</div>;
-  if (!decisions) return <p>Loading…</p>;
+  if (!hands) return <p>Loading…</p>;
 
-  const positions = [...new Set(decisions.map((d) => d.heroPosition))];
-  const villains = [...new Set(decisions.map((d) => d.spot?.villainPosition).filter((v): v is string => !!v))];
+  const positions = [...new Set(hands.map((hand) => hand.heroPosition))];
+  const villains = [...new Set(hands.flatMap((hand) => hand.decisions).map((d) => d.spot?.villainPosition).filter((v): v is string => !!v))];
   const orderAll = preflopOrder(6);
   const sortPos = (a: string, b: string) => (orderAll.indexOf(a) + 99 * +(orderAll.indexOf(a) < 0)) - (orderAll.indexOf(b) + 99 * +(orderAll.indexOf(b) < 0));
   const set = (patch: Partial<typeof f>) => {
@@ -72,18 +83,17 @@ export function ObservedPage() {
   };
   const shown = cell ? byClass.get(cell) ?? [] : [];
   const all = charts.map((r) => r.chart);
+  const contributingIds = new Set([...decisions.map((decision) => decision.handId), ...stats.map(({ hand }) => hand.id)]);
+  const sampleDates = [...contributingIds].map((id) => dates.get(id)).filter((date): date is string => !!date).sort();
 
   return (
     <div>
-      <div className="toolbar"><h1>Observed play</h1></div>
-      <p className="muted">
-        What you actually did preflop in logged hands, by starting hand. It is evidence of your play, kept separate from the reference charts used to grade drills. A logged fold counts here like any other action.
-      </p>
+      <div className="toolbar"><h1>Observed play</h1><span className="spacer" /><a href="#/practice-results">Practice results</a><a href="#/drills">Drill agreement</a></div>
       <section className="panel">
         <div className="form-grid">
-          <label>Hands
-            <select value={f.origin} onChange={(e) => set({ origin: e.target.value })}>
-              <option value="real">Real hands</option><option value="practice">Practice hands</option><option value="all">All logged hands</option>
+          <label>Sample
+            <select value={f.sample} onChange={(e) => set({ sample: e.target.value as HandSample })}>
+              <option value="real">Real hands</option><option value="fresh">Fresh practice deals</option><option value="targeted">Targeted practice</option>
             </select>
           </label>
           <label>Game
@@ -97,21 +107,37 @@ export function ObservedPage() {
               {positions.sort(sortPos).map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
+          <label>Min depth (BB)<input type="number" min="0" step="0.01" value={f.minDepth} onChange={(e) => set({ minDepth: e.target.value })} placeholder="any" /></label>
+          <label>Max depth (BB)<input type="number" min="0" step="0.01" value={f.maxDepth} onChange={(e) => set({ maxDepth: e.target.value })} placeholder="any" /></label>
+          <label>From date<input type="date" value={f.after} onChange={(e) => set({ after: e.target.value })} /></label>
+          <label>Through date<input type="date" value={f.before} onChange={(e) => set({ before: e.target.value })} /></label>
+        </div>
+        {filterError && <p className="field-error" role="alert">{filterError}</p>}
+        <p className="muted small">{contributingIds.size} {contributingIds.size === 1 ? 'hand' : 'hands'} in this sample.
+          {sampleDates.length > 0 && ` Recorded dates ${sampleDates[0]}${sampleDates.at(-1) === sampleDates[0] ? '' : ` through ${sampleDates.at(-1)}`}.`}
+          {contributingIds.size > sampleDates.length && ` ${contributingIds.size - sampleDates.length} with no known date.`}
+        </p>
+      </section>
+
+      <ObservedStats rows={stats} sample={f.sample} />
+      <BlindDefenseReport decisions={decisions} charts={charts} dates={dates} />
+
+      <section className="panel">
+        <h2>Preflop hand grid</h2>
+        <div className="form-grid">
           <label>Action faced
-            <select value={f.scenario} onChange={(e) => set({ scenario: e.target.value })}>
+            <select value={g.scenario} onChange={(e) => { setG({ ...g, scenario: e.target.value }); setCell(null); }}>
               <option value="all">Any</option>
-              {(['open', 'vs-open', 'vs-3bet'] as Scenario[]).map((s) => <option key={s} value={s}>{scenarioLabel(s)}</option>)}
-              <option value="uncovered">Other (limped, multiway, 4-bet+)</option>
+              {SCENARIOS.map((s) => <option key={s} value={s}>{scenarioLabel(s)}</option>)}
+              <option value="uncovered">Other (multiway, 4-bet+)</option>
             </select>
           </label>
           <label>Opponent
-            <select value={f.villain} onChange={(e) => set({ villain: e.target.value })}>
+            <select value={g.villain} onChange={(e) => { setG({ ...g, villain: e.target.value }); setCell(null); }}>
               <option value="all">Any</option>
               {villains.sort(sortPos).map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
-          <label>Min depth (BB)<input value={f.minDepth} onChange={(e) => set({ minDepth: e.target.value })} placeholder="any" /></label>
-          <label>Max depth (BB)<input value={f.maxDepth} onChange={(e) => set({ maxDepth: e.target.value })} placeholder="any" /></label>
         </div>
         <p className="muted small">{filtered.length} decision{filtered.length === 1 ? '' : 's'} match. {unknownCards.length ? `${unknownCards.length} have no recorded hero cards and are listed below the grid.` : ''}</p>
       </section>
@@ -145,22 +171,22 @@ export function ObservedPage() {
         </div>
         <div>
           <section className="panel">
-            <h2>{cell ? `${cell}: ${shown.length} decision${shown.length === 1 ? '' : 's'}` : 'Select a hand'}</h2>
-            {cell ? <DecisionTable decisions={shown} all={all} /> : <p className="muted">Click a cell to see the hands behind it.</p>}
+            <h2>{cell ? `${cell} · ${shown.length} decision${shown.length === 1 ? '' : 's'}` : 'Select a hand'}</h2>
+            {cell ? <DecisionTable decisions={shown} all={all} dates={dates} /> : <p className="muted">Click a cell to see the hands behind it.</p>}
           </section>
         </div>
       </div>
       {unknownCards.length > 0 && (
         <section className="panel">
           <h2>Decisions without recorded hero cards ({unknownCards.length})</h2>
-          <DecisionTable decisions={unknownCards} all={all} />
+          <DecisionTable decisions={unknownCards} all={all} dates={dates} />
         </section>
       )}
     </div>
   );
 }
 
-function DecisionTable({ decisions, all }: { decisions: PreflopDecision[]; all: Chart[] }) {
+function DecisionTable({ decisions, all, dates }: { decisions: PreflopDecision[]; all: Chart[]; dates: Map<string, string | null> }) {
   const counts = new Map<string, number>();
   decisions.forEach((d) => counts.set(actionText(d), (counts.get(actionText(d)) ?? 0) + 1));
   return (
@@ -173,8 +199,8 @@ function DecisionTable({ decisions, all }: { decisions: PreflopDecision[]; all: 
             const match = d.spot ? matchChart(all, d.spot) : null;
             return (
               <tr key={`${d.handId}-${d.actionIndex}`}>
-                <td><a href={`#/hand/${d.handId}`}>{d.handLabel || '(no label)'}</a>{d.isDecisionPoint && <span className="badge badge-dp">◆</span>}{d.origin !== 'real' && <span className="badge">{d.origin}</span>}</td>
-                <td className="nowrap">{d.playedAt ?? 'unknown'}</td>
+                <td><a href={replayDecisionHref(d.handId, d.actionIndex)}>{d.handLabel || '(no label)'}</a>{d.isDecisionPoint && <span className="badge badge-dp">◆</span>}{d.origin !== 'real' && <span className="badge">{d.origin}</span>}</td>
+                <td className="nowrap">{dates.get(d.handId) ?? 'Unknown'}</td>
                 <td>{d.heroPosition}</td>
                 <td>{d.situation}</td>
                 <td>{d.depth === null ? 'unknown' : formatBB(d.depth)}</td>

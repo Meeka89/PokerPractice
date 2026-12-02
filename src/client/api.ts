@@ -1,7 +1,13 @@
-import type { HandRecord, Preset } from '../engine/types.ts';
+import type { HandAction, HandRecord, PracticeDecisionReview, Preset } from '../engine/types.ts';
 import type { Chart, ChartRevision } from '../engine/charts.ts';
 import type { DrillAttempt, DrillProgress, DrillResult, DrillResultInput } from '../engine/attempts.ts';
-import type { PreflopDecision } from '../engine/decisions.ts';
+import type { ObservedHand } from '../engine/observed.ts';
+import type { PracticeResult } from '../engine/practiceResults.ts';
+import type { OpponentProfile, ProfileRevision } from '../engine/opponents.ts';
+import type { IcmAttempt, IcmChoice, IcmPracticeInput } from '../engine/icmPractice.ts';
+import type { TournamentConfig, TournamentSummary, TournamentView } from '../engine/tournament.ts';
+import type { TournamentBankrollSettings } from '../engine/tournamentBankroll.ts';
+import type { TournamentHandSelection, TournamentReview } from '../engine/tournamentReview.ts';
 
 export interface HandSummary {
   id: string;
@@ -18,6 +24,11 @@ export interface HandSummary {
   issueCount: number;
   actionCount: number;
   hasDecisionPoint: boolean;
+  sourceHandId: string | null;
+  opponentTypes: string[];
+  heroNet: number | null;
+  bigBlind: number;
+  tournamentId: string | null;
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -34,8 +45,21 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 export const api = {
   listHands: () => request<HandSummary[]>('GET', '/api/hands'),
   getHand: (id: string) => request<{ hand: HandRecord; revision: number }>('GET', `/api/hands/${encodeURIComponent(id)}`),
+  getHandDecisionReviews: (id: string) => request<{ reviews: PracticeDecisionReview[]; revision: number }>(
+    'GET', `/api/hands/${encodeURIComponent(id)}/decision-review`),
   saveHand: (hand: HandRecord) => request<{ hand: HandRecord; revision: number }>('PUT', `/api/hands/${encodeURIComponent(hand.id)}`, hand),
   deleteHand: (id: string) => request<{ ok: true }>('DELETE', `/api/hands/${encodeURIComponent(id)}`),
+  listTournaments: () => request<TournamentSummary[]>('GET', '/api/tournaments'),
+  getTournamentBankroll: () => request<TournamentBankrollSettings>('GET', '/api/tournament-bankroll'),
+  saveTournamentBankroll: (settings: TournamentBankrollSettings) => request<TournamentBankrollSettings>('PUT', '/api/tournament-bankroll', settings),
+  getTournament: (id: string) => request<TournamentView>('GET', `/api/tournaments/${encodeURIComponent(id)}`),
+  getTournamentReview: (id: string) => request<TournamentReview>('GET', `/api/tournaments/${encodeURIComponent(id)}/review`),
+  getTournamentHandExport: (id: string, selection: TournamentHandSelection) =>
+    request<{ text: string }>('GET', `/api/tournaments/${encodeURIComponent(id)}/hand-export?result=${selection}`),
+  startTournament: (id: string, config: TournamentConfig) =>
+    request<TournamentView>('PUT', `/api/tournaments/${encodeURIComponent(id)}`, config),
+  playTournament: (id: string, revision: number, action: HandAction | null) =>
+    request<TournamentView>('POST', `/api/tournaments/${encodeURIComponent(id)}`, { revision, action }),
   listPresets: () => request<Preset[]>('GET', '/api/presets'),
   savePreset: (p: Preset) => request<Preset>('PUT', `/api/presets/${encodeURIComponent(p.id)}`, p),
   deletePreset: (id: string) => request<{ ok: true }>('DELETE', `/api/presets/${encodeURIComponent(id)}`),
@@ -52,5 +76,15 @@ export const api = {
   setAttemptArchived: (id: string, archived: boolean) =>
     request<DrillAttempt>('PATCH', `/api/drills/attempts/${encodeURIComponent(id)}`, { archived }),
   drillProgress: () => request<DrillProgress[]>('GET', '/api/drills/progress'),
-  listDecisions: () => request<PreflopDecision[]>('GET', '/api/decisions'),
+  observedHands: () => request<ObservedHand[]>('GET', '/api/observed'),
+  practiceResults: () => request<PracticeResult[]>('GET', '/api/practice-results'),
+  listIcmAttempts: () => request<IcmAttempt[]>('GET', '/api/icm-attempts'),
+  recordIcmAttempt: (id: string, choice: IcmChoice, input: IcmPracticeInput) =>
+    request<IcmAttempt>('PUT', `/api/icm-attempts/${encodeURIComponent(id)}`, { choice, input }),
+  listProfiles: () => request<ProfileRevision[]>('GET', '/api/opponents'),
+  getProfile: (id: string, revision?: number) =>
+    request<ProfileRevision>('GET', `/api/opponents/${encodeURIComponent(id)}${revision === undefined ? '' : `/revisions/${revision}`}`),
+  profileRevisions: (id: string) => request<{ revision: number; savedAt: string; note: string }[]>('GET', `/api/opponents/${encodeURIComponent(id)}/revisions`),
+  saveProfile: (profile: OpponentProfile, note: string, baseRevision: number) =>
+    request<ProfileRevision>('PUT', `/api/opponents/${encodeURIComponent(profile.id)}`, { profile, note, baseRevision }),
 };

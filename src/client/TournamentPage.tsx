@@ -1,0 +1,374 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { formatBB, formatDollars, parseDollars } from '../engine/money.ts';
+import { replayHand } from '../engine/replay.ts';
+import { outcomeSummary } from '../engine/showdown.ts';
+import { OPPONENT_LABEL } from '../engine/sim.ts';
+import { DEEP_STACK_DEFAULTS, HYPER_DEFAULTS, tournamentConfigProblem, type TournamentConfig, type TournamentSummary, type TournamentView } from '../engine/tournament.ts';
+import { OPPONENT_TYPES, type AnteType, type HandAction } from '../engine/types.ts';
+import { api } from './api.ts';
+import { navigate } from './App.tsx';
+import { HeroActions } from './components/HeroActions.tsx';
+import { PracticeFeedback } from './components/PracticeFeedback.tsx';
+import { Table } from './components/Table.tsx';
+import { fmtFor } from './format.ts';
+import { useHandPresentation } from './useHandPresentation.ts';
+import { TournamentBankroll } from './components/TournamentBankroll.tsx';
+import { TournamentReviewPanel } from './components/TournamentReviewPanel.tsx';
+import { TournamentRegistrationPage } from './TournamentRegistrationPage.tsx';
+
+const PLACES = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th'];
+const chipText = (chips: number) => chips.toLocaleString();
+const fixedMoney = (cents: number) => (cents / 100).toFixed(2);
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const whole = (text: string) => /^\d+$/.test(text.trim()) ? Number(text) : NaN;
+const cents = (text: string) => {
+  const parsed = parseDollars(text);
+  return parsed.ok ? parsed.units : NaN;
+};
+
+const structures = { hyper: HYPER_DEFAULTS, deep: DEEP_STACK_DEFAULTS };
+type Structure = keyof typeof structures;
+
+function defaultDraft(structure: Structure = 'hyper') {
+  const defaults = structures[structure];
+  return {
+    structure, name: defaults.name, buyIn: fixedMoney(defaults.buyIn), opponents: defaults.opponents,
+    stacks: defaults.stacks.map(String), payouts: defaults.payouts.map(fixedMoney),
+    levels: defaults.levels.map(({ sb, bb, ante, hands, anteType }) => ({
+      sb: String(sb), bb: String(bb), ante: String(ante), hands: String(hands), anteType,
+    })),
+  };
+}
+
+function finishText(finish: NonNullable<TournamentSummary['finish']>) {
+  return `${finish.tied > 1 ? 'Tied for ' : ''}${PLACES[finish.place - 1]} · ${formatDollars(finish.prize)} prize`;
+}
+
+function TournamentLobby() {
+  const [draft, setDraft] = useState(defaultDraft);
+  const [list, setList] = useState<TournamentSummary[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<{ id: string; config: string } | null>(null);
+  const submitting = useRef(false);
+  useEffect(() => {
+    let active = true;
+    api.listTournaments().then((rows) => { if (active) setList(rows); })
+      .catch((err: unknown) => { if (active) setHistoryError(errorText(err)); });
+    return () => { active = false; };
+  }, []);
+
+  function resize(size: number) {
+    setDraft((current) => {
+      const preset = structures[current.structure];
+      const presetName = (count: number) => preset.name.replace(/^\d+/, String(count));
+      return { ...current, name: current.name === presetName(current.stacks.length) ? presetName(size) : current.name,
+        stacks: Array.from({ length: size }, (_, i) => current.stacks[i] ?? String(preset.stacks[0])),
+        payouts: Array.from({ length: size }, (_, i) => current.payouts[i] ?? '0.00'),
+      };
+    });
+  }
+
+  function editLevel(index: number, change: Partial<(typeof draft.levels)[number]>) {
+    setDraft((current) => ({ ...current, levels: current.levels.map((level, i) => i === index ? { ...level, ...change } : level) }));
+  }
+
+  function addLevel() {
+    const last = draft.levels.at(-1)!;
+    const bb = whole(last.bb);
+    if (!Number.isSafeInteger(bb) || bb <= 0) {
+      setError('Enter a valid big blind for the last level.');
+      return;
+    }
+    setDraft({ ...draft, levels: [...draft.levels, {
+      ...last, sb: last.bb, bb: String(2 * bb), ante: String(2 * (whole(last.ante) || 0)),
+    }] });
+  }
+
+  async function start(randomizeStacks = false) {
+    if (submitting.current) return;
+    const config: TournamentConfig = {
+      name: draft.name.trim(), buyIn: cents(draft.buyIn), opponents: draft.opponents,
+      stacks: draft.stacks.map(whole), payouts: draft.payouts.map(cents),
+      ...(draft.structure === 'deep' ? { format: 'other' } : {}),
+      ...(randomizeStacks ? { randomizeStacks: true } : {}),
+      levels: draft.levels.map((level, index) => ({
+        sb: whole(level.sb), bb: whole(level.bb), ante: level.anteType === 'none' ? 0 : whole(level.ante),
+        anteType: level.anteType, hands: index === draft.levels.length - 1 ? 1 : whole(level.hands),
+      })),
+    };
+    const problem = tournamentConfigProblem(config);
+    if (problem) { setError(problem); return; }
+    const key = JSON.stringify(config);
+    if (pending.current?.config !== key) pending.current = { id: crypto.randomUUID(), config: key };
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const created = await api.startTournament(pending.current.id, config);
+      navigate(`/play/tournaments/${created.id}?deal`);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="play">
+      <div className="toolbar"><a href="#/play">← Play</a><h1>Tournament practice</h1><span className="spacer" />
+        <a href="#/play/tournaments/registration">MTT registration preview</a>
+      </div>
+      {historyError && <p className="field-error" role="alert">Could not load saved tournaments. {historyError}</p>}
+      {list === null && !historyError && <p>Loading tournaments…</p>}
+      {list && <TournamentBankroll entries={list} buyIn={cents(draft.buyIn)} />}
+      {!!list?.length && (
+        <section className="panel">
+          <h2>Saved tournaments</h2>
+          <table className="library">
+            <thead><tr><th>Tournament</th><th>Started</th><th>Level</th><th>Hands</th><th>Buy-in</th><th>Profit</th><th>Status</th><th /></tr></thead>
+            <tbody>{list.map((entry) => <tr key={entry.id}>
+              <td>{entry.name}{entry.randomized && <span className="badge">Random stacks</span>}</td>
+              <td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.level}</td><td>{entry.completed}</td>
+              <td>{formatDollars(entry.buyIn)}</td><td>{entry.finish ? formatDollars(entry.finish.prize - entry.buyIn) : '—'}</td>
+              <td>{entry.finish ? finishText(entry.finish) : `${entry.remaining} of ${entry.fieldSize} players left`}</td>
+              <td><a href={`#/play/tournaments/${entry.id}`}>{entry.finish ? 'View results' : 'Resume'}</a></td>
+            </tr>)}</tbody>
+          </table>
+        </section>
+      )}
+      <form onSubmit={(event) => { event.preventDefault(); void start(); }} aria-busy={busy}>
+        <section className="panel">
+          <div className="toolbar"><h2>New tournament</h2><span className="spacer" />
+            <button type="button" disabled={busy} onClick={() => { setError(''); setDraft(defaultDraft(draft.structure)); }}>Reset preset</button>
+            <button type="button" disabled={busy} onClick={() => void start(true)}>Start random tournament</button>
+            <button type="submit" className="primary" disabled={busy}>{busy ? 'Starting…' : 'Start tournament'}</button>
+          </div>
+          {error && <p role="alert" className="field-error">{error}</p>}
+          <div className="form-grid">
+            <label>Structure preset<select value={draft.structure} disabled={busy} onChange={(e) => { setError(''); setDraft(defaultDraft(e.target.value as Structure)); }}>
+              <option value="hyper">Hyper · 25 BB</option><option value="deep">Deep stack · 100 BB</option>
+            </select></label>
+            <label>Tournament name<input maxLength={80} value={draft.name} disabled={busy} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+            <label>Players<select value={draft.stacks.length} disabled={busy} onChange={(e) => resize(Number(e.target.value))}>
+              {Array.from({ length: 6 }, (_, i) => <option key={i + 2}>{i + 2}</option>)}
+            </select></label>
+            <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
+            <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
+              <option value="mixed">Random mix</option>
+              {OPPONENT_TYPES.map((type) => <option key={type} value={type}>All {OPPONENT_LABEL[type]}</option>)}
+            </select></label>
+          </div>
+        </section>
+        <section className="panel">
+          <h2>Starting stacks (chips)</h2>
+          <p className="muted small">A random tournament redistributes the total starting chips into unequal stacks.</p>
+          <div className="form-grid">
+            {draft.stacks.map((value, i) => <label key={i}>{i === 0 ? 'Your stack' : `Player ${i + 1}`}
+              <input inputMode="numeric" value={value} disabled={busy}
+                onChange={(e) => setDraft({ ...draft, stacks: draft.stacks.map((stack, index) => index === i ? e.target.value : stack) })} />
+            </label>)}
+          </div>
+          <h2>Payouts ($)</h2>
+          <div className="form-grid">
+            {draft.payouts.map((value, i) => <label key={i}>{PLACES[i]} place
+              <input inputMode="decimal" value={value} disabled={busy}
+                onChange={(e) => setDraft({ ...draft, payouts: draft.payouts.map((prize, index) => index === i ? e.target.value : prize) })} />
+            </label>)}
+          </div>
+        </section>
+        <section className="panel">
+          <h2>Blind schedule</h2>
+          <table className="library tournament-levels">
+            <thead><tr><th>Level</th><th>Small blind</th><th>Big blind</th><th>Ante type</th><th>Ante</th><th>Completed hands</th><th /></tr></thead>
+            <tbody>{draft.levels.map((level, index) => <tr key={index}>
+              <th scope="row">{index + 1}</th>
+              <td><input aria-label={`Level ${index + 1} small blind`} inputMode="numeric" value={level.sb} disabled={busy} onChange={(e) => editLevel(index, { sb: e.target.value })} /></td>
+              <td><input aria-label={`Level ${index + 1} big blind`} inputMode="numeric" value={level.bb} disabled={busy} onChange={(e) => editLevel(index, { bb: e.target.value })} /></td>
+              <td><select aria-label={`Level ${index + 1} ante type`} value={level.anteType} disabled={busy}
+                onChange={(e) => editLevel(index, { anteType: e.target.value as AnteType })}>
+                <option value="bb">Big-blind ante</option><option value="each">Per player</option><option value="none">None</option>
+              </select></td>
+              <td><input aria-label={`Level ${index + 1} ante`} inputMode="numeric" value={level.anteType === 'none' ? '0' : level.ante}
+                disabled={busy || level.anteType === 'none'} onChange={(e) => editLevel(index, { ante: e.target.value })} /></td>
+              <td>{index === draft.levels.length - 1 ? 'Until finish' : <input aria-label={`Level ${index + 1} hands`} inputMode="numeric"
+                value={level.hands} disabled={busy} onChange={(e) => editLevel(index, { hands: e.target.value })} />}</td>
+              <td><button type="button" aria-label={`Remove level ${index + 1}`} disabled={busy || draft.levels.length === 1}
+                onClick={() => setDraft({ ...draft, levels: draft.levels.filter((_, i) => i !== index) })}>Remove</button></td>
+            </tr>)}</tbody>
+          </table>
+          <button type="button" disabled={busy} onClick={addLevel}>Add level</button>
+        </section>
+      </form>
+    </div>
+  );
+}
+
+function RunningTournament({ id }: { id: string }) {
+  const [run, setRun] = useState<TournamentView | null>(null);
+  const [openingDeal] = useState(() => new URLSearchParams(location.hash.split('?')[1]).has('deal'));
+  const [resumedHand, setResumedHand] = useState<string>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const playing = useRef(false);
+  useEffect(() => {
+    let active = true;
+    api.getTournament(id).then((saved) => {
+      if (!active) return;
+      if (openingDeal) window.history.replaceState(window.history.state, '', `#/play/tournaments/${id}`);
+      else setResumedHand(saved.table?.hand.id);
+      setRun(saved);
+    })
+      .catch((err: unknown) => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [id, openingDeal]);
+
+  const hand = run?.table?.hand;
+  const replay = useMemo(() => hand ? replayHand(hand, fmtFor(hand.settings)) : null, [hand]);
+  const firstStep = hand && hand.id === resumedHand ? (replay?.frames.length ?? 1) - 1 : 0;
+  const { frame, step, caughtUp } = useHandPresentation(hand?.id, replay?.frames, firstStep);
+
+  async function update(action: HandAction | null) {
+    if (!run || playing.current) return null;
+    playing.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      setRun(await api.playTournament(id, run.revision, action));
+      return null;
+    } catch (err) {
+      const message = errorText(err);
+      setError(message);
+      return message;
+    } finally {
+      playing.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      setRun(await api.getTournament(id));
+      setError('');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!run) return <div className="play"><a href="#/play/tournaments">← Tournaments</a><p role={error ? 'alert' : 'status'}>{error || 'Loading tournament…'}</p></div>;
+  const { table, config, players } = run;
+  const settling = !!table?.done && !caughtUp;
+  const finish = settling ? null : run.finish;
+  const last = run.history.at(-1);
+  const history = settling ? run.history.slice(0, -1) : run.history;
+  const remaining = run.remaining + (settling ? last?.eliminated.length ?? 0 : 0);
+  const settled = !!table?.done && caughtUp;
+  const level = config.levels[run.level - 1];
+  const next = config.levels[run.level];
+  const standings = players.map((player) => {
+    const starting = settling ? hand?.seats[(table?.lineup.indexOf(player.seat) ?? -1)]?.stack : null;
+    return starting == null ? player : { ...player, stack: starting, finish: null };
+  }).sort((a, b) => b.stack - a.stack || (a.finish?.place ?? 0) - (b.finish?.place ?? 0) || a.seat - b.seat);
+  const active = standings.filter((player) => player.stack > 0);
+  const total = active.reduce((sum, player) => sum + player.stack, 0);
+  const average = active.length ? total / active.length : null;
+  const smallest = active.at(-1)?.stack;
+  const chartActions = new Map(hand?.origin.kind === 'simulated'
+    ? hand.origin.opponentChartActions?.map((entry) => [entry.actionIndex, entry]) : undefined);
+  const upcoming = finish || settling ? null : run.nextLevel > run.level
+    ? `Next hand · Level ${run.nextLevel} · ${chipText(next.sb)}/${chipText(next.bb)}`
+    : run.handsUntilIncrease === null ? 'Final level'
+    : `${chipText(next.sb)}/${chipText(next.bb)} in ${run.handsUntilIncrease} ${run.handsUntilIncrease === 1 ? 'hand' : 'hands'}`;
+
+  return (
+    <div className="play">
+      <div className="toolbar"><a href="#/play/tournaments">← Tournaments</a><h1>{run.name}</h1>
+        {run.randomized && <span className="badge">Random stacks</span>}
+      </div>
+      <section className="panel">
+        <div className="facts">
+          <div className="fact"><span className="fact-label">Blind level</span><strong>{run.level}</strong></div>
+          <div className="fact"><span className="fact-label">Blinds (chips)</span><strong>{chipText(level.sb)} / {chipText(level.bb)}</strong></div>
+          <div className="fact"><span className="fact-label">Ante (chips)</span><strong>{chipText(level.ante)}{level.anteType === 'bb' ? ' BB ante' : level.anteType === 'each' ? ' each' : ''}</strong></div>
+          <div className="fact"><span className="fact-label">Players remaining</span><strong>{remaining} of {run.fieldSize}</strong></div>
+          {upcoming && <div className="fact"><span className="fact-label">Blind increase</span><strong>{upcoming}</strong></div>}
+          <div className="fact"><span className="fact-label">Chips in play</span><strong>{chipText(total)}</strong></div>
+          <div className="fact"><span className="fact-label">Average stack</span><strong>{average === null ? '—' : `${Number.isInteger(average) ? '' : '≈'}${chipText(Math.round(average))} chips · ${formatBB(average, level.bb)}`}</strong></div>
+          <div className="fact"><span className="fact-label">Smallest stack</span><strong>{smallest === undefined ? '—' : `${chipText(smallest)} chips · ${formatBB(smallest, level.bb)}`}</strong></div>
+        </div>
+        {finish && <h2>Tournament result · {finishText(finish)}</h2>}
+        {error && <div className="row wrap"><span className="field-error" role="alert">{error}</span>
+          <button type="button" disabled={busy} onClick={() => void refresh()}>Reload tournament</button></div>}
+      </section>
+      {finish && <TournamentReviewPanel id={id} />}
+      {hand && table && replay && frame && (
+        <div className="replay-grid">
+          <div>
+            <Table state={frame.state} settings={hand.settings} buttonSeat={hand.buttonSeat} heroSeat={hand.heroSeat}
+              board={hand.board} boardVisible={frame.boardVisible} holeCards={hand.holeCards}
+              revealOpponents={settled && replay.outcome?.kind === 'showdown'} pots={frame.pots} potTotal={frame.potTotal}
+              motion={{ id: hand.id, step }} awards={settled ? replay.outcome?.won : null} />
+            <section className="panel">
+              <h2>Chip leaderboard</h2>
+              {!settled && <p className="small muted">Stacks at the start of the hand</p>}
+              <table className="library">
+                <thead><tr><th>Rank</th><th>Player</th><th>Chips</th><th>Stack in BB</th><th>Finish</th></tr></thead>
+                <tbody>{standings.map((player) => <tr key={player.seat}>
+                  <td>{player.stack > 0 ? 1 + active.findIndex((entry) => entry.stack === player.stack) : '—'}</td>
+                  <th scope="row">{player.seat === 1 ? 'You' : `Player ${player.seat} · ${OPPONENT_LABEL[player.type]}`}</th>
+                  <td>{chipText(player.stack)}</td><td>{formatBB(player.stack, level.bb)}</td>
+                  <td>{player.finish ? finishText(player.finish) : '—'}</td>
+                </tr>)}</tbody>
+              </table>
+            </section>
+          </div>
+          <div>
+            {caughtUp && !table.done && replay.next && <HeroActions hand={hand} replay={replay} legal={replay.next} busy={busy} onAct={update} />}
+            {settled && <section className="panel">
+              <h2>Hand {history.at(-1)?.number} result</h2>
+              {replay.outcome && <p>{outcomeSummary(replay.outcome, replay.positions, fmtFor(hand.settings))}.</p>}
+              <div className="row wrap">
+                <a href={`#/hand/${hand.id}`}>Replay hand</a>
+                {!finish && <button className="primary" type="button" disabled={busy} onClick={() => void update(null)}>Deal next hand</button>}
+              </div>
+            </section>}
+            {caughtUp && <PracticeFeedback reviews={hand.decisionReviews ?? []} latestOnly={!table.done} />}
+            <section className="panel">
+              <h2>Action</h2>
+              <ol className="frame-list">
+                {replay.frames.slice(0, step + 1).map((entry, i) => {
+                  const chart = entry.actionIndex === null ? undefined : chartActions.get(entry.actionIndex);
+                  return <li key={i} className={`kind-${entry.kind}`} aria-current={i === step ? 'step' : undefined}>{entry.label}
+                    <span className="muted"> · pot {formatBB(entry.potTotal, level.bb)}
+                      {chart && <> · {chart.referenceTableSize ? `${chart.referenceTableSize}-max chart` : 'Chart'} rev {chart.chartRevision}</>}
+                    </span></li>;
+                })}
+              </ol>
+            </section>
+          </div>
+        </div>
+      )}
+      {!!history.length && <section className="panel">
+        <h2>Tournament hands</h2>
+        <table className="library">
+          <thead><tr><th>Replay</th><th>Level</th><th>Your net (chips)</th><th>Eliminated</th></tr></thead>
+          <tbody>{[...history].reverse().map((entry) => <tr key={entry.id}>
+            <td><a href={`#/hand/${entry.id}`}>Hand {entry.number}</a></td><td>{entry.level}</td>
+            <td>{entry.net > 0 ? '+' : ''}{chipText(entry.net)}</td>
+            <td>{entry.eliminated.map((seat) => seat === 1 ? 'You' : `Player ${seat}`).join(', ') || '—'}</td>
+          </tr>)}</tbody>
+        </table>
+      </section>}
+    </div>
+  );
+}
+
+export default function TournamentPage({ id }: { id?: string }) {
+  if (id === 'registration') return <TournamentRegistrationPage />;
+  return id ? <RunningTournament id={id} /> : <TournamentLobby />;
+}

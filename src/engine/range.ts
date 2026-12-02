@@ -130,3 +130,17 @@ export function parseRange(text: string): ParsedRange {
   }
   return { weights, errors };
 }
+
+/** Takes the passive portion of a participation range after its raises. */
+export function remainingCalls(continueRange: string, ...raiseRanges: string[]): string {
+  const read = (range: string) => {
+    const { weights, errors } = parseRange(range);
+    if (errors.length) throw new Error(errors.join(', '));
+    return weights;
+  };
+  const raises = raiseRanges.map(read);
+  return [...read(continueRange)].flatMap(([hand, total]) => {
+    const frequency = total - raises.reduce((sum, range) => sum + (range.get(hand) ?? 0), 0);
+    return frequency > 0 ? [`${hand}:${frequency}`] : [];
+  }).join(', ');
+}

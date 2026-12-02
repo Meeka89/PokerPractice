@@ -1,9 +1,8 @@
 /**
  * Core data types shared by the client, the server, and tests.
  *
- * Every hand is normalized to big blinds. Amounts are integer "units" of
- * 1/100 BB (so 2.5 BB = 250), which keeps arithmetic exact. Cash stakes and
- * tournament buy-ins are kept as labels so dollar values can be derived.
+ * Amounts are integers in 1/100 BB for logged hands and one-off practice.
+ * Tournament event hands use whole chips and store the big blind in chips.
  */
 
 export type Units = number;
@@ -41,11 +40,13 @@ export interface TournamentInfo {
   level: number | null;
   /** Players left in the tournament, if known. */
   playersRemaining: number | null;
+  /** Event hands store whole chips to carry amounts between blind levels exactly. */
+  chipAmounts?: true;
 }
 
 export type GameInfo = CashGameInfo | TournamentInfo;
 
-/** All amounts in units (1/100 BB); `bb` is always UNITS_PER_BB. */
+/** All amounts use the hand's unit, and `bb` says how many units make a big blind. */
 export interface Blinds {
   sb: Units;
   bb: Units;
@@ -73,15 +74,34 @@ export interface Preset {
   settings: GameSettings;
 }
 
+/** How the player reads an opponent. "unknown" when there is no read. */
+export type OpponentType = 'regular' | 'unknown' | 'rookie';
+export const OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie'];
+
 export interface SeatSetup {
   /** Seat number 1..tableSize, clockwise. */
   seat: number;
   name: string;
   /** Starting stack before antes and blinds; null = explicitly unknown. */
   stack: Units | null;
+  /** Opponent type for this seat (ignored for the hero). */
+  type: OpponentType;
 }
 
 export type ActionType = 'fold' | 'check' | 'call' | 'bet' | 'raise';
+
+export interface PracticeDecisionReview {
+  actionIndex: number;
+  street: Street;
+  chosen: string;
+  frequency: number | null;
+  alternatives: { label: string; frequency: number }[];
+  reference: string;
+  explanation: string;
+  kind?: 'chart' | 'uncovered' | 'postflop';
+  chart?: { id: string; revision: number };
+  facts?: { label: string; value: string }[];
+}
 
 export interface HandAction {
   seat: number;
@@ -93,14 +113,51 @@ export interface HandAction {
   to?: Units;
 }
 
+/** The opponent profile revision a simulated seat played with. */
+export interface SimulatedOpponent {
+  seat: number;
+  type: OpponentType;
+  profileRevision: number;
+}
+
+/** A reference actually used by a simulated opponent for a particular action. */
+export interface OpponentChartAction {
+  actionIndex: number;
+  chartId: string;
+  chartRevision: number;
+  chartName: string;
+  /** Effective depth minus the chart's depth, in hundredths of a big blind. */
+  depthDifference?: Units;
+  /** Size of the reference table when it differs from the actual table. */
+  referenceTableSize?: number;
+}
+
+export type RandomOpponentChoice = OpponentType | 'mixed';
+
+export type SimulationStart =
+  | { kind: 'fresh'; random?: { opponents: RandomOpponentChoice } }
+  | { kind: 'tournament'; tournamentId: string; handNumber: number }
+  | { kind: 'chart'; chartId: string; chartRevision: number }
+  | { kind: 'hand'; sourceHandId: string; sourceActionIndex: number };
+
 export type HandOrigin =
   | { kind: 'real' }
-  | { kind: 'practice'; sourceHandId: string; sourceActionIndex: number };
+  | { kind: 'practice'; sourceHandId: string; sourceActionIndex: number }
+  | {
+      kind: 'simulated';
+      start: SimulationStart;
+      /** Seed for every deal and opponent decision, so the hand can be reproduced. */
+      seed: number;
+      opponents: SimulatedOpponent[];
+      opponentChartActions?: OpponentChartAction[];
+      /** Index of the first decision offered to the hero, if the hand reached one. */
+      firstHeroAction: number | null;
+    };
 
 export interface HandRecord {
   id: string;
-  /** 1: amounts in cents/chips. 2: amounts in 1/100 BB. */
-  formatVersion: 2;
+  /** 1: amounts in cents/chips. 2: amounts in 1/100 BB. 3: seats carry an opponent type. */
+  formatVersion: 3;
   origin: HandOrigin;
   createdAt: string;
   updatedAt: string;
@@ -122,4 +179,6 @@ export interface HandRecord {
    * to study. The action at that index (if any) is what the hero did.
    */
   decisionPoint: number | null;
+  /** Feedback captured when the hero acted in a practice hand. */
+  decisionReviews?: PracticeDecisionReview[];
 }
