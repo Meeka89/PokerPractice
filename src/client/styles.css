@@ -295,3 +295,5 @@ table.freq-table tr.chosen { background: #1f5fae44; font-weight: 700; }
 .pct-input input, .strength-table input { width: 70px; color: var(--text); }
 .strength-table th { font-weight: 600; }
 .opponent-list { list-style: none; padding: 0; margin: 0 0 6px; display: flex; flex-direction: column; gap: 4px; }
+/* Drills: the chart-group menu names the game, table size, depth and count, so give it two columns. */
+.drill-chart-filters > label:first-child { grid-column: span 2; }

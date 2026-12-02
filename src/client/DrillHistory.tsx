@@ -4,7 +4,7 @@ import { cardLabel } from '../engine/cards.ts';
 import { spotLabel, type ChartRevision } from '../engine/charts.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
-import { ProvenanceBadge } from './ChartsPage.tsx';
+import { DrillChartPicker } from './DrillChartPicker.tsx';
 import { departureDrillPath, playableDrillCharts, randomDeparturePath, reviewableDepartures } from './departureReview.ts';
 
 type ProgressCounts = Pick<DrillProgress, 'supported' | 'actionDepartures' | 'sizingDepartures'>;
@@ -55,6 +55,7 @@ export function DrillHistory() {
   for (const row of progress) {
     byChart.set(row.chartId, addCounts(byChart.get(row.chartId) ?? zeroCounts, row));
   }
+  const chartCounts = new Map([...byChart].map(([id, c]) => [id, { played: decisionCount(c), departures: departureCount(c) }]));
   const unreviewed = attempts.filter((a) => !a.archivedAt);
   const departurePool = reviewableDepartures(attempts, randomCharts);
   const visibleAttempts = (showArchive ? attempts.filter((a) => a.archivedAt) : unreviewed).filter((a) =>
@@ -199,31 +200,7 @@ export function DrillHistory() {
         )}
       </section>
 
-      <section className="panel">
-        <h2>Start a drill</h2>
-        <p className="muted small">Hands played and departures include all revisions of each chart.</p>
-        <table className="library">
-          <thead><tr><th>Chart</th><th>Spot</th><th>Source</th><th>Hands played</th><th>Departures</th><th /></tr></thead>
-          <tbody>
-            {charts.map((r) => {
-              const counts = byChart.get(r.chart.id) ?? zeroCounts;
-              return (
-                <tr key={r.chart.id}>
-                  <td><a href={`#/charts/${r.chart.id}`}>{r.chart.name}</a> <span className="muted">rev {r.revision}</span></td>
-                  <td>{spotLabel(r.chart.spot)}</td>
-                  <td><ProvenanceBadge kind={r.chart.provenance.kind} /></td>
-                  <td>{decisionCount(counts)}</td>
-                  <td>{departureCount(counts)}</td>
-                  <td className="row-buttons">
-                    <button type="button" onClick={() => navigate(`/drill/${r.chart.id}`)}>Drill</button>
-                    <button type="button" onClick={() => navigate(`/drill/${r.chart.id}?mode=mixed`)}>Mixed hands</button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </section>
+      <DrillChartPicker charts={charts} counts={chartCounts} />
     </div>
   );
 }

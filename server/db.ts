@@ -50,14 +50,16 @@ type Migration = string | ((db: DatabaseSync) => void);
 
 function installStudyCharts(db: DatabaseSync, charts: Chart[], originals: Chart[], notes: { insert: string; update: string },
   previousSeed: (row: { id: string; revision: number; note: string }) => boolean) {
-  const rows = db.prepare(`SELECT c.id, c.created_at, c.deleted_at, c.revision, r.data, r.note
+  // Read only each chart's spot: parsing every full chart (169 hands of frequencies) here made each migration slow.
+  const rows = db.prepare(`SELECT c.id, c.created_at, c.deleted_at, c.revision, r.note, json_extract(r.data, '$.spot') AS spot
     FROM charts c JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision`).all() as
-    { id: string; created_at: string; deleted_at: string | null; revision: number; data: string; note: string }[];
+    { id: string; created_at: string; deleted_at: string | null; revision: number; note: string; spot: string }[];
+  const currentData = db.prepare('SELECT data FROM chart_revisions WHERE chart_id = ? AND revision = ?');
   const byId = new Map(rows.map((row) => [row.id, row]));
   const originalById = new Map(originals.map((chart) => [chart.id, chart]));
   const key = ({ gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo }: Chart['spot']) =>
     JSON.stringify([gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo]);
-  const occupied = new Set(rows.filter((row) => !row.deleted_at).map((row) => key((JSON.parse(row.data) as Chart).spot)));
+  const occupied = new Set(rows.filter((row) => !row.deleted_at).map((row) => key(JSON.parse(row.spot) as Chart['spot'])));
   const content = ({ name, spot, options, frequencies, provenance }: Chart) => ({ name, spot, options, frequencies, provenance });
   const insert = db.prepare('INSERT INTO charts (id, created_at, updated_at, revision, data) VALUES (?,?,?,1,?)');
   const update = db.prepare('UPDATE charts SET updated_at=?, revision=?, data=? WHERE id=?');
@@ -67,7 +69,7 @@ function installStudyCharts(db: DatabaseSync, charts: Chart[], originals: Chart[
     if (row) {
       const original = originalById.get(chart.id);
       if (row.deleted_at || !original || !previousSeed(row)) continue;
-      const current = content(JSON.parse(row.data));
+      const current = content(JSON.parse((currentData.get(row.id, row.revision) as { data: string }).data));
       if (!isDeepStrictEqual(current, content(original)) || isDeepStrictEqual(current, content(chart))) continue;
       const data = JSON.stringify({ ...chart, createdAt: row.created_at });
       update.run(chart.updatedAt, row.revision + 1, data, chart.id);
