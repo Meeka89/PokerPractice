@@ -21,33 +21,8 @@ function ProvenanceBadge({ kind }: { kind: string }) {
 }
 export { ProvenanceBadge };
 
-export type ChartGroup = {
-  key: string;
-  gameType: ChartSpot['gameType'];
-  tableSize: number;
-  depth: number;
-  charts: ChartRevision[];
-};
-
-export function chartGroupKey({ gameType, tableSize, depth }: ChartSpot) {
-  return `${gameType}|${tableSize}|${depth}`;
-}
-
-export function groupLabel({ gameType, tableSize, depth }: ChartGroup) {
-  return `${gameType === 'cash' ? 'Cash' : 'Tournament'} ${tableSize}-max, ${formatBB(depth)}`;
-}
-
-export function groupCharts(charts: ChartRevision[]): ChartGroup[] {
-  const groups = new Map<string, ChartGroup>();
-  for (const r of charts) {
-    const { gameType, tableSize, depth } = r.chart.spot;
-    const key = chartGroupKey(r.chart.spot);
-    const group = groups.get(key) ?? { key, gameType, tableSize, depth, charts: [] };
-    group.charts.push(r);
-    groups.set(key, group);
-  }
-  return [...groups.values()].sort((a, b) => a.gameType.localeCompare(b.gameType) || a.tableSize - b.tableSize || a.depth - b.depth);
-}
+export { chartGroupKey, groupCharts, groupLabel, type ChartGroup } from './chartGroups.ts';
+import { groupCharts, groupLabel, type ChartGroup } from './chartGroups.ts';
 
 const LOOKUP_DEFAULT = { gameType: 'cash' as ChartSpot['gameType'], tableSize: 6, heroPosition: 'BTN', scenario: 'vs-open' as Scenario,
   villainPosition: 'CO', depth: '100', openTo: '2.5', threeBetTo: '' };
