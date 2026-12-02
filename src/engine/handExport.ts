@@ -39,7 +39,7 @@ function handHistory(hand: HandRecord): string {
     const { start, seed, opponents } = hand.origin;
     if (start.kind === 'hand') lines.push(`Practice from hand ${start.sourceHandId}, action ${start.sourceActionIndex + 1}`);
     else if (start.kind === 'chart') lines.push(`Practice from chart ${start.chartId}, revision ${start.chartRevision}`);
-    else if (start.kind === 'tournament') lines.push(`Tournament practice · hand ${start.handNumber}`);
+    else if (start.kind === 'tournament') lines.push(`Tournament practice · hand ${start.handNumber}${start.tableNumber === undefined ? '' : ` · table ${start.tableNumber}`}`);
     else if (start.random) lines.push(`Random ${game.type} practice · ${start.random.opponents} opponent selection`);
     lines.push(`Deal seed ${seed} · ${opponents.map((p) => `${seatName(p.seat)} ${p.type} (rev ${p.profileRevision})`).join(', ')}`);
   }

@@ -4,7 +4,8 @@ import type { ProfileRevision } from './opponents.ts';
 import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand, type Replay } from './replay.ts';
-import { advance, createSimulation, heroAct, stepSeed, type Simulation } from './sim.ts';
+import { advance, createSimulation, heroAct, playUnattendedHand, stepSeed, type Simulation } from './sim.ts';
+import { prepareTournamentTables, seatTournamentField, tableDeal, TABLE_CAPACITY, type TournamentTable } from './tournamentTables.ts';
 import { OPPONENT_TYPES, type Blinds, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from './types.ts';
 
 export interface TournamentLevel extends Blinds {
@@ -41,6 +42,13 @@ export const DEEP_STACK_DEFAULTS: TournamentConfig = {
     ({ sb: Math.floor(bb / 2), bb, ante: bb, anteType: 'bb' as const, hands: 12 })),
 };
 
+export const MTT_DEFAULTS: TournamentConfig = {
+  ...DEEP_STACK_DEFAULTS,
+  name: '21-player multi-table tournament',
+  stacks: Array<number>(3 * TABLE_CAPACITY).fill(5000),
+  payouts: [1700, 1050, 700, 450, 300, ...Array<number>(3 * TABLE_CAPACITY - 5).fill(0)],
+};
+
 export type TournamentProfiles = Record<OpponentType, ProfileRevision>;
 
 interface Finish {
@@ -61,6 +69,8 @@ interface DealtHand {
   lineup: number[];
   level: number;
   chartRefs: { id: string; revision: number }[];
+  tableNumber?: number;
+  fieldStacks?: number[];
 }
 
 interface CompletedHand {
@@ -69,6 +79,8 @@ interface CompletedHand {
   level: number;
   net: number;
   eliminated: number[];
+  tableNumber?: number;
+  backgroundTables?: number[];
 }
 
 export interface Tournament {
@@ -82,6 +94,7 @@ export interface Tournament {
   profiles: Record<OpponentType, number>;
   current: DealtHand | null;
   history: CompletedHand[];
+  field?: { tables: TournamentTable[]; backgroundHands: number };
 }
 
 export interface TournamentSummary {
@@ -104,7 +117,8 @@ export interface TournamentView extends TournamentSummary {
   history: CompletedHand[];
   handsUntilIncrease: number | null;
   nextLevel: number;
-  table: { hand: HandRecord; done: boolean; lineup: number[] } | null;
+  field?: { tables: Pick<TournamentTable, 'number' | 'seats' | 'handsPlayed'>[]; backgroundHands: number };
+  table: { hand: HandRecord; done: boolean; lineup: number[]; number?: number; fieldStacks?: number[] } | null;
 }
 
 const HERO = 1;
@@ -119,8 +133,9 @@ export function tournamentConfigProblem(value: unknown): string | null {
   const { name, buyIn, stacks, payouts, levels, opponents, randomizeStacks, format } = value;
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !amount(buyIn)) return 'Enter a name and a valid buy-in.';
   if (format !== undefined && format !== 'hyper' && format !== 'other') return 'Choose a supported tournament format.';
-  if (!Array.isArray(stacks) || stacks.length < 2 || stacks.length > 7 || !stacks.every((stack) => amount(stack, 1))) {
-    return 'Enter a positive whole-chip starting stack for each of 2–7 players.';
+  if (!Array.isArray(stacks) || stacks.length < 2 || (stacks.length > TABLE_CAPACITY && stacks.length !== MTT_DEFAULTS.stacks.length) ||
+      !stacks.every((stack) => amount(stack, 1))) {
+    return 'Enter a positive whole-chip starting stack for each of 2–7 or 21 players.';
   }
   const total = stacks.reduce((sum, stack) => sum + stack, 0);
   if (!amount(total, 1)) return 'The total starting stack is too large.';
@@ -183,6 +198,9 @@ export function newTournament(id: string, seed: number, config: TournamentConfig
     profiles: { unknown: profiles.unknown.revision, regular: profiles.regular.revision, rookie: profiles.rookie.revision },
     current: null,
     history: [],
+    ...(config.stacks.length > TABLE_CAPACITY ? {
+      field: { tables: seatTournamentField(config.stacks.length, seededRandom(stepSeed(seed, -4))), backgroundHands: 0 },
+    } : {}),
   };
 }
 
@@ -209,7 +227,7 @@ export function tournamentSummary(tournament: Tournament): TournamentSummary {
 }
 
 export function tournamentView(tournament: Tournament, revision: number): TournamentView {
-  const { current, config, history, players } = tournament;
+  const { current, config, history, players, field } = tournament;
   const done = currentDone(tournament);
   const hand = current?.sim.hand;
   const upcoming = levelAt(config, history.length);
@@ -225,7 +243,11 @@ export function tournamentView(tournament: Tournament, revision: number): Tourna
     players, history, revision,
     handsUntilIncrease: upcoming.untilIncrease,
     nextLevel: upcoming.index + 1,
-    table: current && visible ? { hand: visible, lineup: current.lineup, done } : null,
+    ...(field ? { field: { tables: field.tables.map(({ number, seats, handsPlayed }) => ({ number, seats, handsPlayed })),
+      backgroundHands: field.backgroundHands } } : {}),
+    table: current && visible ? { hand: visible, lineup: current.lineup, done,
+      ...(current.tableNumber === undefined ? {} : { number: current.tableNumber, fieldStacks: current.fieldStacks }),
+    } : null,
   };
 }
 
@@ -242,8 +264,39 @@ function buttonFor(tournament: Tournament, lineup: number[]): number {
   return lineup.indexOf(next(previous.lineup[buttonSeat - 1])) + 1;
 }
 
-function settle(tournament: Tournament, replay: Replay): HandRecord {
-  const { sim, lineup, level } = tournament.current!;
+function tableSeed(tournament: Tournament, round: number, tableNumber: number): number {
+  return stepSeed(stepSeed(tournament.seed, round), tableNumber);
+}
+
+function backgroundResults(tournament: Tournament, profiles: TournamentProfiles, charts: ChartRevision[], round: number, level: number) {
+  return (tournament.field?.tables ?? []).filter((table) => table.number !== tournament.current!.tableNumber).map((table) => {
+    const seed = tableSeed(tournament, round, table.number);
+    const { lineup, buttonSeat, bigBlind } = tableDeal(table, seededRandom(seed));
+    const sim = tournamentSimulation(tournament, profiles, charts, lineup, buttonSeat, 1, level, round, seed, table.number);
+    const net = playUnattendedHand(sim, profiles).outcome?.net;
+    if (!net) throw new Error(`Could not settle tournament table ${table.number}.`);
+    return { table, lineup, bigBlind, net };
+  });
+}
+
+/**
+ * Groups players eliminated in the same round into finishing tiers, best first, with seats ascending in each tier.
+ * At one table, a larger starting stack finishes higher and equal stacks tie. Every table plays one hand per round,
+ * as in hand-for-hand play, so players eliminated at different tables tie: each tier holds the players of the same
+ * stack rank at their own tables.
+ */
+export function eliminationTiers(busted: { seat: number; stack: number; table: number }[]): number[][] {
+  const tiers: number[][] = [];
+  for (const table of new Set(busted.map((player) => player.table))) {
+    const here = busted.filter((player) => player.table === table);
+    const stacks = [...new Set(here.map((player) => player.stack))].sort((a, b) => b - a);
+    for (const player of here) (tiers[stacks.indexOf(player.stack)] ??= []).push(player.seat);
+  }
+  return tiers.map((tier) => tier.sort((a, b) => a - b));
+}
+
+function settle(tournament: Tournament, replay: Replay, profiles: TournamentProfiles, charts: ChartRevision[]): HandRecord {
+  const { sim, lineup, level, tableNumber } = tournament.current!;
   const { hand } = sim;
   const net = replay.outcome?.net;
   if (!net || currentDone(tournament)) throw new Error('The hand must finish before it can be settled.');
@@ -251,32 +304,69 @@ function settle(tournament: Tournament, replay: Replay): HandRecord {
   const startingStacks = tournament.players.map((player) => player.stack);
   const nextStacks = [...startingStacks];
   lineup.forEach((seat, i) => { nextStacks[seat - 1] += net[i + 1]; });
+  const round = tournament.history.length + 1;
+  const others = backgroundResults(tournament, profiles, charts, round, level);
+  for (const other of others) other.lineup.forEach((seat, i) => { nextStacks[seat - 1] += other.net[i + 1]; });
   const sum = (stacks: number[]) => stacks.reduce((total, stack) => total + stack, 0);
   if (nextStacks.some((stack) => !Number.isSafeInteger(stack) || stack < 0) || sum(startingStacks) !== sum(nextStacks)) {
     throw new Error('The tournament chip total did not balance.');
   }
   tournament.players.forEach((player, i) => { player.stack = nextStacks[i]; });
-  const eliminated = lineup.filter((seat) => nextStacks[seat - 1] === 0)
-    .sort((a, b) => startingStacks[b - 1] - startingStacks[a - 1] || a - b);
+  if (tournament.field) {
+    const heroTable = tournament.field.tables.find((table) => table.number === tableNumber)!;
+    heroTable.lastBigBlind = heroTable.seats.indexOf(lineup[bbSeat(hand.buttonSeat, lineup.length) - 1]);
+    heroTable.handsPlayed++;
+    for (const { table, bigBlind } of others) { table.lastBigBlind = bigBlind; table.handsPlayed++; }
+    tournament.field.backgroundHands += others.length;
+  }
+  const tableOf = new Map<number, number>([
+    ...lineup.map((seat) => [seat, tableNumber ?? 0] as const),
+    ...others.flatMap(({ table, lineup: seats }) => seats.map((seat) => [seat, table.number] as const)),
+  ]);
+  const tiers = eliminationTiers(tournament.players.filter(({ seat }) => startingStacks[seat - 1] > 0 && nextStacks[seat - 1] === 0)
+    .map(({ seat }) => ({ seat, stack: startingStacks[seat - 1], table: tableOf.get(seat)! })));
+  const eliminated = tiers.flat();
   const alive = tournament.players.filter((player) => player.stack > 0);
   let place = alive.length + 1;
-  for (let start = 0; start < eliminated.length;) {
-    const stack = startingStacks[eliminated[start] - 1];
-    let end = start + 1;
-    while (end < eliminated.length && startingStacks[eliminated[end] - 1] === stack) end++;
-    const tied = end - start;
+  for (const tier of tiers) {
+    const tied = tier.length;
     const prize = sum(tournament.config.payouts.slice(place - 1, place - 1 + tied));
     // Whole cents are shared evenly. Any remainder goes to the lowest original seat numbers.
-    eliminated.slice(start, end).forEach((seat, i) => {
+    tier.forEach((seat, i) => {
       tournament.players[seat - 1].finish = { place, tied, prize: Math.floor(prize / tied) + (i < prize % tied ? 1 : 0) };
     });
     place += tied;
-    start = end;
   }
   if (alive.length === 1) alive[0].finish = { place: 1, tied: 1, prize: tournament.config.payouts[0] };
-  tournament.history.push({ id: hand.id, number: tournament.history.length + 1, level: level + 1, net: net[hand.heroSeat], eliminated });
+  tournament.history.push({ id: hand.id, number: round, level: level + 1, net: net[hand.heroSeat], eliminated,
+    ...(tableNumber === undefined ? {} : { tableNumber, backgroundTables: others.map(({ table }) => table.number) }),
+  });
   hand.notes = sim.notes.join('\n');
   return hand;
+}
+
+function tournamentSimulation(tournament: Tournament, profiles: TournamentProfiles, charts: ChartRevision[], lineup: number[],
+  buttonSeat: number, heroSeat: number, level: number, number: number, seed: number, tableNumber?: number): Simulation {
+  const { sb, bb, ante, anteType } = tournament.config.levels[level];
+  const seats = lineup.map((playerId, i) => {
+    const player = tournament.players[playerId - 1];
+    return { seat: i + 1, name: `Player ${player.seat}`, stack: player.stack, type: player.type };
+  });
+  const seatTypes = Object.fromEntries(seats.map((seat) => [seat.seat, seat.type]));
+  const sizes = referenceTableSizes('tournament', lineup.length);
+  const preflopCharts = charts.filter(({ chart }) => chart.spot.gameType === 'tournament' && sizes.includes(chart.spot.tableSize));
+  return createSimulation({
+    id: `${tournament.id}-${number}${lineup[heroSeat - 1] === HERO ? '' : `-table-${tableNumber}`}`,
+    label: `${tournament.config.name} · Hand ${number}`,
+    settings: {
+      game: { type: 'tournament', format: tournament.config.format ?? 'hyper', buyIn: tournament.config.buyIn, name: tournament.config.name, level: level + 1,
+        playersRemaining: tournament.players.filter((player) => player.stack > 0).length, chipAmounts: true },
+      tableSize: lineup.length, blinds: { sb, bb, ante, anteType }, defaultStack: null,
+    },
+    buttonSeat, heroSeat, seats, types: seatTypes, profiles, preflopCharts,
+    start: { kind: 'tournament', tournamentId: tournament.id, handNumber: number, ...(tableNumber === undefined ? {} : { tableNumber }) },
+    prior: [], knownHole: {}, knownBoard: [], seed,
+  });
 }
 
 export function dealTournamentHand(tournament: Tournament, profiles: TournamentProfiles, charts: ChartRevision[], seed: number): HandRecord | null {
@@ -284,34 +374,27 @@ export function dealTournamentHand(tournament: Tournament, profiles: TournamentP
     throw new TournamentError('The next hand is available after the current hand ends and while you have chips.');
   }
   const number = tournament.history.length + 1;
-  const players = tournament.players.filter((player) => player.stack > 0);
-  const lineup = players.map((player) => player.seat);
-  const buttonSeat = buttonFor(tournament, lineup);
+  const players = tournament.players.filter((player) => player.stack > 0).map((player) => player.seat);
+  const { field } = tournament;
+  if (field) field.tables = prepareTournamentTables(field.tables, new Set(players), seededRandom(stepSeed(tournament.seed, -number - 5)));
+  const heroTable = field?.tables.find((table) => table.seats.includes(HERO));
+  const tableNumber = heroTable?.number;
+  const roundSeed = heroTable ? tableSeed(tournament, number, heroTable.number) : seed;
+  const { lineup, buttonSeat } = heroTable ? tableDeal(heroTable, seededRandom(roundSeed)) : { lineup: players, buttonSeat: buttonFor(tournament, players) };
   const heroSeat = lineup.indexOf(HERO) + 1;
   const { index: level } = levelAt(tournament.config, tournament.history.length);
-  const { sb, bb, ante, anteType } = tournament.config.levels[level];
-  const seats = players.map((player, i) => ({ seat: i + 1, name: `Player ${player.seat}`, stack: player.stack, type: player.type }));
-  const seatTypes = Object.fromEntries(seats.map((seat) => [seat.seat, seat.type]));
-  const sizes = referenceTableSizes('tournament', lineup.length);
-  const preflopCharts = charts.filter(({ chart }) => chart.spot.gameType === 'tournament' && sizes.includes(chart.spot.tableSize));
-  const sim = createSimulation({
-    id: `${tournament.id}-${number}`, label: `${tournament.config.name} · Hand ${number}`,
-    settings: {
-      game: { type: 'tournament', format: tournament.config.format ?? 'hyper', buyIn: tournament.config.buyIn, name: tournament.config.name, level: level + 1,
-        playersRemaining: lineup.length, chipAmounts: true },
-      tableSize: lineup.length, blinds: { sb, bb, ante, anteType }, defaultStack: null,
-    },
-    buttonSeat, heroSeat, seats, types: seatTypes, profiles, preflopCharts,
-    start: { kind: 'tournament', tournamentId: tournament.id, handNumber: number },
-    prior: [], knownHole: {}, knownBoard: [], seed,
-  });
+  const sizes = new Set((field?.tables.map((table) => table.seats.filter((seat) => seat !== null).length) ?? [lineup.length])
+    .flatMap((size) => referenceTableSizes('tournament', size)));
+  const references = charts.filter(({ chart }) => chart.spot.gameType === 'tournament' && sizes.has(chart.spot.tableSize));
+  const sim = tournamentSimulation(tournament, profiles, references, lineup, buttonSeat, heroSeat, level, number, roundSeed, tableNumber);
   const status = advance(sim, profiles);
   const { preflopCharts: _, ...stored } = sim;
   tournament.current = {
     sim: stored, lineup, level,
-    chartRefs: preflopCharts.map(({ chart, revision }) => ({ id: chart.id, revision })),
+    chartRefs: references.map(({ chart, revision }) => ({ id: chart.id, revision })),
+    ...(heroTable ? { tableNumber: heroTable.number, fieldStacks: tournament.players.map((player) => player.stack) } : {}),
   };
-  return status.kind === 'done' ? settle(tournament, status.replay) : null;
+  return status.kind === 'done' ? settle(tournament, status.replay, profiles, references) : null;
 }
 
 export function actInTournament(
@@ -323,5 +406,5 @@ export function actInTournament(
   const status = heroAct(sim, action, profiles);
   if ('error' in status) throw new TournamentError(status.error);
   if (review) (sim.hand.decisionReviews ??= []).push(review);
-  return status.kind === 'done' ? settle(tournament, status.replay) : null;
+  return status.kind === 'done' ? settle(tournament, status.replay, profiles, charts) : null;
 }

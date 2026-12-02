@@ -44,7 +44,9 @@ Use **Animation speed** above the table to adjust the deal, card flips, chip mov
 
 ## Tournament practice and bankroll
 
-Open **Play → Tournaments** to start or resume a single-table event. **Hyper** starts with 2,500 chips per player, 50/100 blinds and levels that last four hands. **Deep stack** starts with 5,000 chips, 25/50 blinds and levels that last twelve hands. Both presets use a one-big-blind ante. Customize the field, starting stacks, schedule, payouts, and opponents before starting. The last level continues until the event ends.
+Open **Play → Tournaments** to start or resume an event. **Hyper** starts with 2,500 chips per player, 50/100 blinds and levels that last four hands. **Deep stack** starts with 5,000 chips, 25/50 blinds and levels that last twelve hands. Both single-table presets use a one-big-blind ante. Customize the field, starting stacks, schedule, payouts, and opponents before starting. The last level continues until the event ends.
+
+Choose **Multi-table · 21 players** for three seven-seat tables. One hand plays at each other table when your hand settles, using the same blind level. The field leaderboard shows each active player's table, seat, and stack. Reloading resumes the saved decision with the same field. As the field shrinks, tables break when the players fit into fewer seats, and tables are balanced to within one player by moving the player due the big blind next. Players eliminated at different tables in the same round tie and split their prizes. The MTT preset uses a fixed field and prize schedule, and late registration is available in the separate preview.
 
 Set an **Opening bankroll** and an optional **Target buy-ins** on the tournament page. The available simulated balance subtracts the buy-ins for saved events and adds prizes as those events finish. Finished-event ROI divides finished-event profit by those events' buy-ins. The selected buy-in shows how many entries the available balance covers.
 

@@ -253,6 +253,16 @@ function preflopChartDecision(sim: Simulation, rep: Replay, view: OpponentView, 
 
 /** Reveals board cards and lets opponents act until the hero must decide or the hand ends. */
 export function advance(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>, deciders: Partial<Record<OpponentType, DecisionMaker>> = {}): SimStatus {
+  return advanceSimulation(sim, profiles, deciders, true);
+}
+
+/** Use the same opponent decisions for every seat at an unattended tournament table. */
+export function playUnattendedHand(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>): Replay {
+  return advanceSimulation(sim, profiles, {}, false).replay;
+}
+
+function advanceSimulation(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>, deciders: Partial<Record<OpponentType, DecisionMaker>>,
+  stopAtHero: boolean): SimStatus {
   const { hand } = sim;
   const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
   if (!origin) throw new Error('Not a simulated hand');
@@ -267,7 +277,7 @@ export function advance(sim: Simulation, profiles: Record<OpponentType, ProfileR
     if (rep.outcome) return { kind: 'done', replay: rep };
     const next = rep.next;
     if (!next) return { kind: 'done', replay: rep };
-    if (next.seat === hand.heroSeat) {
+    if (stopAtHero && next.seat === hand.heroSeat) {
       if (origin.firstHeroAction === null) {
         origin.firstHeroAction = hand.actions.length;
         hand.decisionPoint = hand.actions.length;

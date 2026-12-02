@@ -136,7 +136,7 @@ export type RandomOpponentChoice = OpponentType | 'mixed';
 
 export type SimulationStart =
   | { kind: 'fresh'; random?: { opponents: RandomOpponentChoice } }
-  | { kind: 'tournament'; tournamentId: string; handNumber: number }
+  | { kind: 'tournament'; tournamentId: string; handNumber: number; tableNumber?: number }
   | { kind: 'chart'; chartId: string; chartRevision: number }
   | { kind: 'hand'; sourceHandId: string; sourceActionIndex: number };
 

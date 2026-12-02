@@ -36,7 +36,8 @@ function isOrigin(origin: unknown): origin is HandRecord['origin'] {
   const freshStart = start.kind === 'fresh' && (random === undefined ||
     (object(random) && (random.opponents === 'mixed' || OPPONENT_TYPES.includes(random.opponents as OpponentType))));
   const startOk = freshStart ||
-    (start.kind === 'tournament' && typeof start.tournamentId === 'string' && integer(start.handNumber) && Number(start.handNumber) > 0) ||
+    (start.kind === 'tournament' && typeof start.tournamentId === 'string' && integer(start.handNumber) && Number(start.handNumber) > 0 &&
+      (start.tableNumber === undefined || (integer(start.tableNumber) && Number(start.tableNumber) > 0))) ||
     (start.kind === 'chart' && typeof start.chartId === 'string' && integer(start.chartRevision)) ||
     (start.kind === 'hand' && typeof start.sourceHandId === 'string' && integer(start.sourceActionIndex));
   return startOk && Array.isArray(origin.opponents) && origin.opponents.every((o) =>

@@ -3,7 +3,7 @@ import { formatBB, formatDollars, parseDollars } from '../engine/money.ts';
 import { replayHand } from '../engine/replay.ts';
 import { outcomeSummary } from '../engine/showdown.ts';
 import { OPPONENT_LABEL } from '../engine/sim.ts';
-import { DEEP_STACK_DEFAULTS, HYPER_DEFAULTS, tournamentConfigProblem, type TournamentConfig, type TournamentSummary, type TournamentView } from '../engine/tournament.ts';
+import { DEEP_STACK_DEFAULTS, HYPER_DEFAULTS, MTT_DEFAULTS, tournamentConfigProblem, type TournamentConfig, type TournamentSummary, type TournamentView } from '../engine/tournament.ts';
 import { OPPONENT_TYPES, type AnteType, type HandAction } from '../engine/types.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
@@ -16,7 +16,7 @@ import { TournamentBankroll } from './components/TournamentBankroll.tsx';
 import { TournamentReviewPanel } from './components/TournamentReviewPanel.tsx';
 import { TournamentRegistrationPage } from './TournamentRegistrationPage.tsx';
 
-const PLACES = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th'];
+const ordinal = (place: number) => `${place}${place % 100 >= 11 && place % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[place % 10] ?? 'th'}`;
 const chipText = (chips: number) => chips.toLocaleString();
 const fixedMoney = (cents: number) => (cents / 100).toFixed(2);
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -26,7 +26,7 @@ const cents = (text: string) => {
   return parsed.ok ? parsed.units : NaN;
 };
 
-const structures = { hyper: HYPER_DEFAULTS, deep: DEEP_STACK_DEFAULTS };
+const structures = { hyper: HYPER_DEFAULTS, deep: DEEP_STACK_DEFAULTS, mtt: MTT_DEFAULTS };
 type Structure = keyof typeof structures;
 
 function defaultDraft(structure: Structure = 'hyper') {
@@ -41,7 +41,7 @@ function defaultDraft(structure: Structure = 'hyper') {
 }
 
 function finishText(finish: NonNullable<TournamentSummary['finish']>) {
-  return `${finish.tied > 1 ? 'Tied for ' : ''}${PLACES[finish.place - 1]} · ${formatDollars(finish.prize)} prize`;
+  return `${finish.tied > 1 ? 'Tied for ' : ''}${ordinal(finish.place)} · ${formatDollars(finish.prize)} prize`;
 }
 
 function TournamentLobby() {
@@ -91,7 +91,7 @@ function TournamentLobby() {
     const config: TournamentConfig = {
       name: draft.name.trim(), buyIn: cents(draft.buyIn), opponents: draft.opponents,
       stacks: draft.stacks.map(whole), payouts: draft.payouts.map(cents),
-      ...(draft.structure === 'deep' ? { format: 'other' } : {}),
+      ...(draft.structure === 'hyper' ? {} : { format: 'other' }),
       ...(randomizeStacks ? { randomizeStacks: true } : {}),
       levels: draft.levels.map((level, index) => ({
         sb: whole(level.sb), bb: whole(level.bb), ante: level.anteType === 'none' ? 0 : whole(level.ante),
@@ -150,10 +150,11 @@ function TournamentLobby() {
           <div className="form-grid">
             <label>Structure preset<select value={draft.structure} disabled={busy} onChange={(e) => { setError(''); setDraft(defaultDraft(e.target.value as Structure)); }}>
               <option value="hyper">Hyper · 25 BB</option><option value="deep">Deep stack · 100 BB</option>
+              <option value="mtt">Multi-table · 21 players</option>
             </select></label>
             <label>Tournament name<input maxLength={80} value={draft.name} disabled={busy} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-            <label>Players<select value={draft.stacks.length} disabled={busy} onChange={(e) => resize(Number(e.target.value))}>
-              {Array.from({ length: 6 }, (_, i) => <option key={i + 2}>{i + 2}</option>)}
+            <label>Players<select value={draft.stacks.length} disabled={busy || draft.structure === 'mtt'} onChange={(e) => resize(Number(e.target.value))}>
+              {draft.structure === 'mtt' ? <option>{MTT_DEFAULTS.stacks.length}</option> : Array.from({ length: 6 }, (_, i) => <option key={i + 2}>{i + 2}</option>)}
             </select></label>
             <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
             <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
@@ -173,7 +174,7 @@ function TournamentLobby() {
           </div>
           <h2>Payouts ($)</h2>
           <div className="form-grid">
-            {draft.payouts.map((value, i) => <label key={i}>{PLACES[i]} place
+            {draft.payouts.map((value, i) => <label key={i}>{ordinal(i + 1)} place
               <input inputMode="decimal" value={value} disabled={busy}
                 onChange={(e) => setDraft({ ...draft, payouts: draft.payouts.map((prize, index) => index === i ? e.target.value : prize) })} />
             </label>)}
@@ -261,7 +262,7 @@ function RunningTournament({ id }: { id: string }) {
   }
 
   if (!run) return <div className="play"><a href="#/play/tournaments">← Tournaments</a><p role={error ? 'alert' : 'status'}>{error || 'Loading tournament…'}</p></div>;
-  const { table, config, players } = run;
+  const { table, config, players, field } = run;
   const settling = !!table?.done && !caughtUp;
   const finish = settling ? null : run.finish;
   const last = run.history.at(-1);
@@ -271,10 +272,13 @@ function RunningTournament({ id }: { id: string }) {
   const level = config.levels[run.level - 1];
   const next = config.levels[run.level];
   const standings = players.map((player) => {
-    const starting = settling ? hand?.seats[(table?.lineup.indexOf(player.seat) ?? -1)]?.stack : null;
-    return starting == null ? player : { ...player, stack: starting, finish: null };
+    const starting = settling ? table?.fieldStacks?.[player.seat - 1] ?? hand?.seats[table?.lineup.indexOf(player.seat) ?? -1]?.stack : null;
+    return starting == null || starting === 0 ? player : { ...player, stack: starting, finish: null };
   }).sort((a, b) => b.stack - a.stack || (a.finish?.place ?? 0) - (b.finish?.place ?? 0) || a.seat - b.seat);
   const active = standings.filter((player) => player.stack > 0);
+  const placements = new Map(field?.tables.flatMap((item) => item.seats.flatMap((player, slot) =>
+    player === null ? [] : [[player, { table: item.number, seat: slot + 1 }] as const])));
+  const heroPlacement = placements.get(1);
   const total = active.reduce((sum, player) => sum + player.stack, 0);
   const average = active.length ? total / active.length : null;
   const smallest = active.at(-1)?.stack;
@@ -296,11 +300,16 @@ function RunningTournament({ id }: { id: string }) {
           <div className="fact"><span className="fact-label">Blinds (chips)</span><strong>{chipText(level.sb)} / {chipText(level.bb)}</strong></div>
           <div className="fact"><span className="fact-label">Ante (chips)</span><strong>{chipText(level.ante)}{level.anteType === 'bb' ? ' BB ante' : level.anteType === 'each' ? ' each' : ''}</strong></div>
           <div className="fact"><span className="fact-label">Players remaining</span><strong>{remaining} of {run.fieldSize}</strong></div>
+          {field && heroPlacement && <div className="fact"><span className="fact-label">Your seat</span><strong>Table {heroPlacement.table} · Seat {heroPlacement.seat}</strong></div>}
+          {field && <div className="fact"><span className="fact-label">Open tables</span><strong>{field.tables.filter((item) => active.some((player) => item.seats.includes(player.seat))).length}</strong></div>}
+          {field && <div className="fact"><span className="fact-label">Hands at other tables</span><strong>{field.backgroundHands - (settling ? last?.backgroundTables?.length ?? 0 : 0)}</strong></div>}
           {upcoming && <div className="fact"><span className="fact-label">Blind increase</span><strong>{upcoming}</strong></div>}
           <div className="fact"><span className="fact-label">Chips in play</span><strong>{chipText(total)}</strong></div>
           <div className="fact"><span className="fact-label">Average stack</span><strong>{average === null ? '—' : `${Number.isInteger(average) ? '' : '≈'}${chipText(Math.round(average))} chips · ${formatBB(average, level.bb)}`}</strong></div>
           <div className="fact"><span className="fact-label">Smallest stack</span><strong>{smallest === undefined ? '—' : `${chipText(smallest)} chips · ${formatBB(smallest, level.bb)}`}</strong></div>
         </div>
+        {table?.number !== undefined && last?.tableNumber !== undefined && last.tableNumber !== table.number &&
+          <p role="status" className="muted">Moved from Table {last.tableNumber} to Table {table.number}.</p>}
         {finish && <h2>Tournament result · {finishText(finish)}</h2>}
         {error && <div className="row wrap"><span className="field-error" role="alert">{error}</span>
           <button type="button" disabled={busy} onClick={() => void refresh()}>Reload tournament</button></div>}
@@ -317,13 +326,17 @@ function RunningTournament({ id }: { id: string }) {
               <h2>Chip leaderboard</h2>
               {!settled && <p className="small muted">Stacks at the start of the hand</p>}
               <table className="library">
-                <thead><tr><th>Rank</th><th>Player</th><th>Chips</th><th>Stack in BB</th><th>Finish</th></tr></thead>
-                <tbody>{standings.map((player) => <tr key={player.seat}>
+                <thead><tr><th>Rank</th><th>Player</th>{field && <th>Table · Seat</th>}<th>Chips</th><th>Stack in BB</th><th>Finish</th></tr></thead>
+                <tbody>{standings.map((player) => {
+                  const location = player.stack > 0 ? placements.get(player.seat) : undefined;
+                  return <tr key={player.seat}>
                   <td>{player.stack > 0 ? 1 + active.findIndex((entry) => entry.stack === player.stack) : '—'}</td>
                   <th scope="row">{player.seat === 1 ? 'You' : `Player ${player.seat} · ${OPPONENT_LABEL[player.type]}`}</th>
+                  {field && <td>{location ? `${location.table} · ${location.seat}` : '—'}</td>}
                   <td>{chipText(player.stack)}</td><td>{formatBB(player.stack, level.bb)}</td>
                   <td>{player.finish ? finishText(player.finish) : '—'}</td>
-                </tr>)}</tbody>
+                </tr>;
+                })}</tbody>
               </table>
             </section>
           </div>
@@ -332,6 +345,7 @@ function RunningTournament({ id }: { id: string }) {
             {settled && <section className="panel">
               <h2>Hand {history.at(-1)?.number} result</h2>
               {replay.outcome && <p>{outcomeSummary(replay.outcome, replay.positions, fmtFor(hand.settings))}.</p>}
+              {!!last?.backgroundTables?.length && <p className="muted small">Tables {last.backgroundTables.join(', ')} also completed a hand this round.</p>}
               <div className="row wrap">
                 <a href={`#/hand/${hand.id}`}>Replay hand</a>
                 {!finish && <button className="primary" type="button" disabled={busy} onClick={() => void update(null)}>Deal next hand</button>}
@@ -356,9 +370,9 @@ function RunningTournament({ id }: { id: string }) {
       {!!history.length && <section className="panel">
         <h2>Tournament hands</h2>
         <table className="library">
-          <thead><tr><th>Replay</th><th>Level</th><th>Your net (chips)</th><th>Eliminated</th></tr></thead>
+          <thead><tr><th>Replay</th>{field && <th>Table</th>}<th>Level</th><th>Your net (chips)</th><th>Eliminated</th></tr></thead>
           <tbody>{[...history].reverse().map((entry) => <tr key={entry.id}>
-            <td><a href={`#/hand/${entry.id}`}>Hand {entry.number}</a></td><td>{entry.level}</td>
+            <td><a href={`#/hand/${entry.id}`}>Hand {entry.number}</a></td>{field && <td>{entry.tableNumber}</td>}<td>{entry.level}</td>
             <td>{entry.net > 0 ? '+' : ''}{chipText(entry.net)}</td>
             <td>{entry.eliminated.map((seat) => seat === 1 ? 'You' : `Player ${seat}`).join(', ') || '—'}</td>
           </tr>)}</tbody>
