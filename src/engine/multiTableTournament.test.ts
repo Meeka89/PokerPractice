@@ -1,11 +1,12 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { seededRandom } from './drill.ts';
 import { defaultProfiles } from './opponents.ts';
 import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
-import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, MTT_DEFAULTS, newTournament, simulateRegistrationRounds,
-  tournamentView, type Tournament, type TournamentProfiles } from './tournament.ts';
+import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, MAX_FIELD, MTT_DEFAULTS, newTournament, presetLevels,
+  simulateRegistrationRounds, STRUCTURE_PRESETS, tournamentConfigProblem, tournamentView, type StructurePreset, type Tournament, type TournamentProfiles } from './tournament.ts';
+import { standardPayouts } from './tournamentRegistration.ts';
 import { physicalSeatNumbers, prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
 import type { HandRecord } from './types.ts';
 
@@ -15,7 +16,7 @@ const profiles = Object.fromEntries(defaultProfiles('2026-12-02T00:00:00Z').map(
 
 const liveConfig = {
   ...MTT_DEFAULTS, levels: MTT_DEFAULTS.levels.slice(0, 3).map((level) => ({ ...level, hands: 2 })),
-  registration: { lateEntries: 8, lateLevels: 2, lateStack: 4500, fee: 19, entry: 'regular' as const },
+  registration: { lateEntries: 8, lateLevels: 2, lateStack: 4500, fee: 19, entry: 'regular' as const, structure: 'standard' as const },
 };
 
 function finishHand(event: Tournament, settled: HandRecord | null) {
@@ -236,6 +237,39 @@ it('holds a late entrant for one deal when the only open chair is between the bu
   expect(tableDeal(next[0], () => 0).lineup).toContain(7);
 });
 
+it('pays more places as late entries grow the field and locks the count when registration closes', () => {
+  // The hero watches: 20 opponents open the field, then 14 late opponents arrive over two levels.
+  const event = newTournament('places-grow', 9, { ...liveConfig, registration: { ...liveConfig.registration, entry: 'late', lateEntries: 14 } }, profiles);
+  const opening = tournamentView(event, 1).registration!;
+  expect(opening).toMatchObject({ entries: 20, placesPaid: 3, prizePool: 20 * 181 });
+  const seen: [number, number][] = [[opening.entries, opening.placesPaid]];
+  while (tournamentView(event, 1).registration!.phase === 'late') {
+    simulateRegistrationRounds(event, profiles, []);
+    const { entries, placesPaid } = tournamentView(event, 1).registration!;
+    seen.push([entries, placesPaid]);
+  }
+  const final = tournamentView(event, 1).registration!;
+  expect(final).toMatchObject({ phase: 'closed', entries: 34, placesPaid: 6, prizePool: 34 * 181 });
+  expect(final.payouts.reduce((sum, prize) => sum + prize, 0)).toBe(final.prizePool);
+  // Places paid only ever grow, and always equal 15% of the entries so far, rounded up.
+  for (let i = 1; i < seen.length; i++) expect(seen[i][1]).toBeGreaterThanOrEqual(seen[i - 1][1]);
+  for (const [entries, places] of seen) expect(places).toBe(Math.ceil(entries * 0.15));
+  // Locked: after the cutoff, further simulation is refused and the schedule stays the same.
+  expect(() => simulateRegistrationRounds(event, profiles, [])).toThrow(/closed/);
+  expect(tournamentView(event, 1).registration!.payouts).toEqual(final.payouts);
+});
+
+it('keeps the weighted payouts of events saved before the standard structure', () => {
+  const { structure: _, ...legacy } = liveConfig.registration;
+  const weights = [1700, 1050, 700, 450, 300, ...Array<number>(16).fill(0)];
+  const event = newTournament('legacy-weights', 3, { ...liveConfig, payouts: weights, registration: { ...legacy, lateEntries: 40 } }, profiles);
+  const view = tournamentView(event, 1).registration!;
+  // The old behaviour: the five weighted places scale with the pool, whatever the field size.
+  expect(view.placesPaid).toBe(5);
+  expect(view.payouts.reduce((sum, prize) => sum + prize, 0)).toBe(view.prizePool);
+  expect(view.payouts[0] / view.prizePool).toBeCloseTo(1700 / 4200, 3);
+});
+
 it('finalizes early bustout places after the last arrivals and pays the entire locked pool at the end', () => {
   const config = {
     ...liveConfig, stacks: Array<number>(21).fill(500), levels: [100, 200, 400, 800, 1600, 3200].map((bb) =>
@@ -267,7 +301,9 @@ it('finalizes early bustout places after the last arrivals and pays the entire l
       expect(provisionalPlaces).toEqual([21, 22]);
       expect(result.finish).toEqual({ place: 25, tied: 1, prize: 0 });
     } else {
-      expect(result.finish).toEqual({ place: 1, tied: 1, prize: 1832 });
+      // 25 entries pay 4 places (15%, rounded up): $19.16 / $11.50 / $8.21 / $6.38.
+      expect(result.registration!.payouts).toEqual([1916, 1150, 821, 638]);
+      expect(result.finish).toEqual({ place: 1, tied: 1, prize: 1916 });
       expect(event.players.reduce((total, player) => total + player.finish!.prize, 0)).toBe(4525);
     }
   }
@@ -365,9 +401,73 @@ it('plays from three tables to a paid winner with whole chips and cents conserve
     expect(event.players.reduce((total, player) => total + player.stack, 0)).toBe(10500);
   }
   expect([...tableCounts]).toEqual([3, 2, 1]);
-  expect(event.players[0]).toMatchObject({ stack: 10500, finish: { place: 1, prize: 1700 } });
+  // The fixed 21-player preset uses the standard structure for its field: $17.79 / $10.67 / $7.62 / $5.92.
+  expect(MTT_DEFAULTS.payouts.slice(0, 5)).toEqual([1779, 1067, 762, 592, 0]);
+  expect(event.players[0]).toMatchObject({ stack: 10500, finish: { place: 1, prize: 1779 } });
   expect(event.players.reduce((total, player) => total + player.finish!.prize, 0)).toBe(4200);
   expect(event.history.at(-1)?.backgroundTables).toEqual([]);
   expect(event.history.flatMap(({ eliminated }) => eliminated)).toHaveLength(20);
   expect(() => dealTournamentHand(event, profiles, [], 0)).toThrow(/while you have chips/);
+});
+
+describe('structure presets, field sizes and late-entry ranges', () => {
+  it('gives each preset its starting depth and level length on the same blind ladder', () => {
+    const depth = (preset: StructurePreset) => STRUCTURE_PRESETS[preset].stack / presetLevels(preset)[0].bb;
+    expect((['deepstack', 'regular', 'turbo', 'hyper'] as const).map(depth)).toEqual([200, 100, 50, 25]);
+    expect((['deepstack', 'regular', 'turbo', 'hyper'] as const).map((p) => STRUCTURE_PRESETS[p].handsPerLevel)).toEqual([15, 10, 6, 3]);
+    for (const preset of Object.keys(STRUCTURE_PRESETS) as StructurePreset[]) {
+      const levels = presetLevels(preset);
+      for (let i = 1; i < levels.length; i++) expect(levels[i].bb).toBeGreaterThan(levels[i - 1].bb);
+      expect(levels.every(({ sb, bb, ante, anteType }) => sb * 2 === bb && ante === bb && anteType === 'bb')).toBe(true);
+    }
+  });
+
+  const config = (players: number, preset: StructurePreset = 'turbo') => ({
+    ...MTT_DEFAULTS, name: `${players} players`, stacks: Array<number>(players).fill(STRUCTURE_PRESETS[preset].stack),
+    payouts: Array.from({ length: players }, (_, i) => standardPayouts(players, players * 200)[i] ?? 0), levels: presetLevels(preset),
+  });
+
+  it('accepts any field from 2 to 100 players and seats more than 7 at several tables', () => {
+    expect(tournamentConfigProblem(config(2))).toBeNull();
+    expect(tournamentConfigProblem(config(MAX_FIELD))).toBeNull();
+    expect(tournamentConfigProblem(config(MAX_FIELD + 1))).toMatch(/2 to 100 players/);
+    expect(newTournament('small', 1, config(6), profiles).field).toBeUndefined(); // one table without registration
+    const big = newTournament('big', 1, config(60), profiles);
+    expect(big.field!.tables).toHaveLength(9);
+    expect(big.field!.tables.flatMap(({ seats }) => seats.filter((seat) => seat !== null))).toHaveLength(60);
+    finishHand(big, dealTournamentHand(big, profiles, [], 0));
+    expect(big.field!.backgroundHands).toBe(8);
+    expect(big.players.reduce((sum, player) => sum + player.stack, 0)).toBe(60 * 5000);
+  });
+
+  it('draws the late-entry count from the range once, reproducibly, and keeps it hidden from the view', () => {
+    const ranged = (seed: number) => newTournament(`range-${seed}`, seed, { ...config(12), registration: {
+      lateEntries: 3, lateEntriesMax: 9, lateLevels: 2, lateStack: 5000, fee: 20, entry: 'late' as const, structure: 'standard' as const,
+    } }, profiles);
+    const counts = Array.from({ length: 30 }, (_, seed) => ranged(seed).registration!.state.config.lateEntries);
+    expect(counts.every((count) => count >= 3 && count <= 9)).toBe(true);
+    expect(new Set(counts).size).toBeGreaterThan(3); // the count varies between events
+    expect(ranged(7).registration!.state.config.lateEntries).toBe(ranged(7).registration!.state.config.lateEntries);
+    const view = JSON.stringify(tournamentView(ranged(7), 1));
+    expect(view).not.toContain('lateArrivals');
+    expect(tournamentConfigProblem({ ...config(12), registration: { lateEntries: 9, lateEntriesMax: 3, lateLevels: 2, lateStack: 5000, fee: 0, entry: 'regular' } }))
+      .toMatch(/range/);
+  });
+
+  it('lets late entries grow a one-table field into two tables with every chip accounted for', () => {
+    const event = newTournament('grow', 4, { ...config(5), registration: {
+      lateEntries: 6, lateEntriesMax: 6, lateLevels: 2, lateStack: 5000, fee: 20, entry: 'regular' as const, structure: 'standard' as const,
+    } }, profiles);
+    expect(event.field!.tables).toHaveLength(1);
+    let tables = 1;
+    for (let round = 0; round < 40 && !event.players[0].finish && tournamentView(event, 1).registration!.phase === 'late'; round++) {
+      finishHand(event, dealTournamentHand(event, profiles, [], 0));
+      tables = Math.max(tables, event.field!.tables.length);
+      const admitted = event.players.length - 5;
+      expect(event.players.reduce((sum, player) => sum + player.stack, 0)).toBe((5 + admitted) * 5000);
+    }
+    const final = tournamentView(event, 1).registration!;
+    if (final.phase === 'closed') expect(final.entries).toBe(11);
+    expect(tables).toBe(2);
+  });
 });

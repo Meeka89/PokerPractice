@@ -5,7 +5,9 @@ import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand, type Replay } from './replay.ts';
 import { advance, createSimulation, heroAct, playUnattendedHand, stepSeed, type Simulation } from './sim.ts';
-import { advanceRegistration, newTournamentRegistration, registerTournamentHero, registrationPayouts, registrationSnapshot, type TournamentRegistration } from './tournamentRegistration.ts';
+import {
+  advanceRegistration, newTournamentRegistration, registerTournamentHero, registrationPayouts, registrationSnapshot, standardPayouts, type TournamentRegistration,
+} from './tournamentRegistration.ts';
 import { prepareTournamentTables, seatTournamentField, tableDeal, TABLE_CAPACITY, type TournamentMove, type TournamentTable } from './tournamentTables.ts';
 import { OPPONENT_TYPES, type Blinds, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from './types.ts';
 
@@ -22,7 +24,17 @@ export interface TournamentConfig {
   levels: TournamentLevel[];
   opponents: RandomOpponentChoice;
   randomizeStacks?: true;
-  registration?: { lateEntries: number; lateLevels: number; lateStack: number; fee: number; entry: 'regular' | 'late' };
+  registration?: {
+    /** Fewest late opponents. With lateEntriesMax, the count is drawn once from the range when the event starts. */
+    lateEntries: number;
+    lateEntriesMax?: number;
+    lateLevels: number; lateStack: number; fee: number; entry: 'regular' | 'late';
+    /**
+     * 'standard': paid places and amounts follow the final field (see standardPayouts). Events saved without it
+     * scale the configured payouts as fixed weights, so their paid places never change.
+     */
+    structure?: 'standard';
+  };
 }
 
 export const HYPER_DEFAULTS: TournamentConfig = {
@@ -48,8 +60,35 @@ export const MTT_DEFAULTS: TournamentConfig = {
   ...DEEP_STACK_DEFAULTS,
   name: '21-player multi-table tournament',
   stacks: Array<number>(3 * TABLE_CAPACITY).fill(5000),
-  payouts: [1700, 1050, 700, 450, 300, ...Array<number>(3 * TABLE_CAPACITY - 5).fill(0)],
+  // The standard structure for 21 entries at $2: four places paid.
+  payouts: Array.from({ length: 3 * TABLE_CAPACITY }, (_, i) => standardPayouts(3 * TABLE_CAPACITY, 3 * TABLE_CAPACITY * 200)[i] ?? 0),
 };
+
+/** Largest opening field and late-entry count the setup accepts. Each round plays one hand at every table. */
+export const MAX_FIELD = 100;
+export const MAX_LATE_ENTRIES = 100;
+
+/** Big blinds for every structure preset. Small blinds are half, and each level has a big-blind ante. */
+const BLIND_LADDER = [100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000,
+  10000, 12000, 15000, 20000, 25000, 30000, 40000, 50000, 60000, 80000, 100000];
+
+export type StructurePreset = 'deepstack' | 'regular' | 'turbo' | 'hyper';
+
+/**
+ * Starting depth and level length for common tournament speeds. Levels count the hero's hands. Deeper stacks and
+ * longer levels leave more play before the antes and blinds force all-ins.
+ */
+export const STRUCTURE_PRESETS: Record<StructurePreset, { label: string; stack: number; handsPerLevel: number; format: 'hyper' | 'other' }> = {
+  deepstack: { label: 'Deepstack', stack: 20000, handsPerLevel: 15, format: 'other' },
+  regular: { label: 'Regular', stack: 10000, handsPerLevel: 10, format: 'other' },
+  turbo: { label: 'Turbo', stack: 5000, handsPerLevel: 6, format: 'other' },
+  hyper: { label: 'Hyper', stack: 2500, handsPerLevel: 3, format: 'hyper' },
+};
+
+export function presetLevels(preset: StructurePreset): TournamentLevel[] {
+  const { handsPerLevel } = STRUCTURE_PRESETS[preset];
+  return BLIND_LADDER.map((bb) => ({ sb: bb / 2, bb, ante: bb, anteType: 'bb' as const, hands: handsPerLevel }));
+}
 
 export type TournamentProfiles = Record<OpponentType, ProfileRevision>;
 
@@ -125,7 +164,7 @@ export interface TournamentView extends TournamentSummary {
   handsUntilIncrease: number | null;
   nextLevel: number;
   field?: { tables: Pick<TournamentTable, 'number' | 'seats' | 'handsPlayed' | 'waiting'>[]; backgroundHands: number };
-  registration?: ReturnType<typeof registrationSnapshot> & { payouts: number[]; cutoff: number; perEntry: number; batchRounds: number };
+  registration?: ReturnType<typeof registrationSnapshot> & { payouts: number[]; placesPaid: number; cutoff: number; perEntry: number; batchRounds: number };
   table: { hand: HandRecord; done: boolean; lineup: number[]; number?: number; fieldStacks?: number[]; moves?: TournamentMove[] } | null;
 }
 
@@ -141,9 +180,8 @@ export function tournamentConfigProblem(value: unknown): string | null {
   const { name, buyIn, stacks, payouts, levels, opponents, randomizeStacks, format, registration } = value;
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !amount(buyIn)) return 'Enter a name and a valid buy-in.';
   if (format !== undefined && format !== 'hyper' && format !== 'other') return 'Choose a supported tournament format.';
-  if (!Array.isArray(stacks) || stacks.length < 2 || (stacks.length > TABLE_CAPACITY && stacks.length !== MTT_DEFAULTS.stacks.length) ||
-      !stacks.every((stack) => amount(stack, 1))) {
-    return 'Enter a positive whole-chip starting stack for each of 2–7 or 21 players.';
+  if (!Array.isArray(stacks) || stacks.length < 2 || stacks.length > MAX_FIELD || !stacks.every((stack) => amount(stack, 1))) {
+    return `Enter 2 to ${MAX_FIELD} players with a positive whole-chip starting stack.`;
   }
   const total = stacks.reduce((sum, stack) => sum + stack, 0);
   if (!amount(total, 1)) return 'The total starting stack is too large.';
@@ -165,11 +203,16 @@ export function tournamentConfigProblem(value: unknown): string | null {
   }
   if (opponents !== 'mixed' && !OPPONENT_TYPES.includes(opponents as OpponentType)) return 'Choose an opponent type.';
   if (registration !== undefined) {
-    if (!object(registration) || stacks.length !== MTT_DEFAULTS.stacks.length) return 'Live registration requires the multi-table preset.';
-    const { lateEntries, lateLevels, lateStack, fee, entry } = registration;
-    if (!amount(lateEntries) || lateEntries > 49) return 'Enter 0 to 49 late opponents.';
+    if (!object(registration) || stacks.length < 3) return 'Registration needs at least three players at the start.';
+    const { lateEntries, lateEntriesMax, lateLevels, lateStack, fee, entry, structure } = registration;
+    if (structure !== undefined && structure !== 'standard') return 'Choose a supported payout structure.';
+    if (!amount(lateEntries) || lateEntries > MAX_LATE_ENTRIES) return `Enter 0 to ${MAX_LATE_ENTRIES} late opponents.`;
+    if (lateEntriesMax !== undefined && (!amount(lateEntriesMax) || lateEntriesMax < lateEntries || lateEntriesMax > MAX_LATE_ENTRIES)) {
+      return `Enter a late-entry range from 0 to ${MAX_LATE_ENTRIES}, with the fewest no larger than the most.`;
+    }
     if (!amount(lateLevels, 1) || lateLevels >= levels.length || lateLevels > 100) return 'Choose a cutoff level before the final blind level.';
-    if (!amount(lateStack, 1) || !amount(total + (lateEntries + Number(entry === 'late')) * lateStack, 1)) return 'Enter a valid whole-chip late-entry stack.';
+    const mostLate = typeof lateEntriesMax === 'number' ? lateEntriesMax : lateEntries;
+    if (!amount(lateStack, 1) || !amount(total + (mostLate + Number(entry === 'late')) * lateStack, 1)) return 'Enter a valid whole-chip late-entry stack.';
     if (!amount(fee) || fee > buyIn) return 'The entry fee must fit within the buy-in.';
     if (entry !== 'regular' && entry !== 'late') return 'Choose when to register.';
   }
@@ -204,9 +247,14 @@ export function newTournament(id: string, seed: number, config: TournamentConfig
   if (problem) throw new TournamentError(problem);
   const random = seededRandom(stepSeed(seed, -2));
   const startingStacks = config.randomizeStacks ? randomStartingStacks(config.stacks, seed) : undefined;
-  let registration = config.registration && newTournamentRegistration({
-    openingEntries: config.stacks.length - 1, lateEntries: config.registration.lateEntries,
-    lateLevels: config.registration.lateLevels, buyIn: config.buyIn, fee: config.registration.fee,
+  const late = config.registration;
+  // The late count is drawn once, reproducibly, and stays on the server like the deal seeds.
+  const lateEntries = late && late.lateEntriesMax !== undefined
+    ? late.lateEntries + Math.floor(seededRandom(stepSeed(seed, -11))() * (late.lateEntriesMax - late.lateEntries + 1))
+    : late?.lateEntries;
+  let registration = late && newTournamentRegistration({
+    openingEntries: config.stacks.length - 1, lateEntries: lateEntries!,
+    lateLevels: late.lateLevels, buyIn: config.buyIn, fee: late.fee,
   }, stepSeed(seed, -10));
   if (registration && config.registration?.entry === 'regular') registration = registerTournamentHero(registration);
   if (registration) for (const _ of registration.openingArrivals) registration = advanceRegistration(registration);
@@ -222,7 +270,8 @@ export function newTournament(id: string, seed: number, config: TournamentConfig
     profiles: { unknown: profiles.unknown.revision, regular: profiles.regular.revision, rookie: profiles.rookie.revision },
     current: null,
     history: [],
-    ...(config.stacks.length > TABLE_CAPACITY ? {
+    // Late registration can grow any field past one table, so it always uses table seating.
+    ...(config.stacks.length > TABLE_CAPACITY || registration ? {
       field: { tables: seatTournamentField(config.stacks.length, seededRandom(stepSeed(seed, -4)), waitForHero ? HERO : undefined), backgroundHands: 0 },
     } : {}),
     ...(registration ? { registration: { state: registration, roundsPlayed: 0 } } : {}),
@@ -249,8 +298,11 @@ function tournamentRegistrationView(tournament: Tournament): TournamentView['reg
   if (!state) return undefined;
   const snapshot = registrationSnapshot(state);
   const { untilIncrease } = levelAt(tournament.config, roundsPlayed(tournament));
+  const payouts = tournament.config.registration?.structure === 'standard'
+    ? standardPayouts(snapshot.entries, snapshot.prizePool)
+    : registrationPayouts(tournament.config.payouts.slice(0, snapshot.entries), snapshot.prizePool);
   return { ...snapshot, cutoff: state.config.lateLevels, perEntry: state.config.buyIn - state.config.fee,
-    payouts: registrationPayouts(tournament.config.payouts.slice(0, snapshot.entries), snapshot.prizePool),
+    payouts, placesPaid: payouts.filter((prize) => prize > 0).length,
     batchRounds: snapshot.phase === 'closed' ? 0 : Math.min(untilIncrease ?? 1, 12) };
 }
 

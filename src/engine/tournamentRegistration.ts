@@ -87,7 +87,34 @@ export function registerTournamentHero(state: TournamentRegistration): Tournamen
   return phase === 'closed' ? state : { ...state, heroEntry: { phase, level } };
 }
 
-/** Uses the opening payout amounts as weights and allocates every cent in finishing order. */
+/**
+ * Share of the field paid in the standard structure. Live events usually pay 10–15% of the field and online events
+ * 12–15%. Small recreational events can reach about 20%.
+ */
+export const PAID_PERCENT = 15;
+
+/**
+ * Paid places for a field of this size: 15% of the entries, rounded up, so the count grows with late entries.
+ * Single-table events pay a larger share, as sit-and-gos do: one place up to 5 entries, two for 6–8, and at least
+ * three from 9.
+ */
+export function paidPlaces(entries: number): number {
+  if (entries <= 0) return 0;
+  const singleTable = entries <= 5 ? 1 : entries <= 8 ? 2 : 3;
+  return Math.max(singleTable, Math.ceil(entries * PAID_PERCENT / 100));
+}
+
+/**
+ * Standard payouts for the final field. Each paid place's share is proportional to 1 / (place + 0.5), so prizes fall
+ * steeply at the top and flatten toward the minimum cash. Three places pay about 50/29/21, four about 42/25/18/14,
+ * and eleven pay about 27% to first and 3.6% (about twice the buy-in) to the minimum cash.
+ */
+export function standardPayouts(entries: number, pool: number): number[] {
+  const weights = Array.from({ length: paidPlaces(entries) }, (_, i) => Math.round(2_000_000 / (2 * i + 3)));
+  return weights.length ? registrationPayouts(weights, pool) : [];
+}
+
+/** Uses the payout amounts as weights and allocates every cent in finishing order. */
 export function registrationPayouts(weights: number[], pool: number): number[] {
   const total = weights.reduce((sum, weight) => sum + BigInt(weight), 0n);
   const payouts = weights.map((weight) => Number(BigInt(weight) * BigInt(pool) / total));

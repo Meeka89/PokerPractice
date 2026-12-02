@@ -3,8 +3,11 @@ import { formatBB, formatDollars, parseDollars } from '../engine/money.ts';
 import { replayHand } from '../engine/replay.ts';
 import { outcomeSummary } from '../engine/showdown.ts';
 import { OPPONENT_LABEL } from '../engine/sim.ts';
-import { DEEP_STACK_DEFAULTS, HYPER_DEFAULTS, MTT_DEFAULTS, tournamentConfigProblem, type TournamentConfig, type TournamentSummary, type TournamentView } from '../engine/tournament.ts';
-import { physicalSeatNumbers } from '../engine/tournamentTables.ts';
+import {
+  MAX_FIELD, presetLevels, STRUCTURE_PRESETS, tournamentConfigProblem, type StructurePreset, type TournamentConfig, type TournamentSummary, type TournamentView,
+} from '../engine/tournament.ts';
+import { PAID_PERCENT, paidPlaces, standardPayouts } from '../engine/tournamentRegistration.ts';
+import { physicalSeatNumbers, TABLE_CAPACITY } from '../engine/tournamentTables.ts';
 import { OPPONENT_TYPES, type AnteType, type HandAction } from '../engine/types.ts';
 import { api } from './api.ts';
 import { navigate } from './App.tsx';
@@ -19,7 +22,6 @@ import { TournamentRegistrationPage } from './TournamentRegistrationPage.tsx';
 
 const ordinal = (place: number) => `${place}${place % 100 >= 11 && place % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[place % 10] ?? 'th'}`;
 const chipText = (chips: number) => chips.toLocaleString();
-const fixedMoney = (cents: number) => (cents / 100).toFixed(2);
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const whole = (text: string) => /^\d+$/.test(text.trim()) ? Number(text) : NaN;
 const cents = (text: string) => {
@@ -27,19 +29,64 @@ const cents = (text: string) => {
   return parsed.ok ? parsed.units : NaN;
 };
 
-const structures = { hyper: HYPER_DEFAULTS, deep: DEEP_STACK_DEFAULTS, mtt: MTT_DEFAULTS };
-type Structure = keyof typeof structures;
+const presetName = (preset: StructurePreset, players: string) => `${STRUCTURE_PRESETS[preset].label} · ${players} players`;
 
-function defaultDraft(structure: Structure = 'hyper') {
-  const defaults = structures[structure];
+function presetDraftLevels(preset: StructurePreset) {
+  return presetLevels(preset).map(({ sb, bb, ante, hands, anteType }) => ({ sb: String(sb), bb: String(bb), ante: String(ante), hands: String(hands), anteType }));
+}
+
+function defaultDraft(preset: StructurePreset = 'regular') {
+  const players = '21';
   return {
-    structure, name: defaults.name, buyIn: fixedMoney(defaults.buyIn), opponents: defaults.opponents,
-    liveRegistration: structure === 'mtt', entry: 'regular' as 'regular' | 'late', lateEntries: '9', lateLevels: '4', lateStack: '5000', fee: '0.20',
-    stacks: defaults.stacks.map(String), payouts: defaults.payouts.map(fixedMoney),
-    levels: defaults.levels.map(({ sb, bb, ante, hands, anteType }) => ({
-      sb: String(sb), bb: String(bb), ante: String(ante), hands: String(hands), anteType,
-    })),
+    preset, name: presetName(preset, players), players, stack: String(STRUCTURE_PRESETS[preset].stack), buyIn: '2.00',
+    opponents: 'mixed' as TournamentConfig['opponents'],
+    lateRegistration: true, entry: 'regular' as 'regular' | 'late', lateMin: '5', lateMax: '15', lateLevels: '4', fee: '0.20',
+    levels: presetDraftLevels(preset),
   };
+}
+type Draft = ReturnType<typeof defaultDraft>;
+
+/** Payouts follow the final field. Shows the opening field and, with late registration, the fewest and most entries. */
+function StandardPayoutPreview({ draft }: { draft: Draft }) {
+  const players = whole(draft.players);
+  const perEntry = cents(draft.buyIn) - (draft.lateRegistration ? cents(draft.fee) : 0);
+  if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD) return <p className="small muted">Enter 2 to {MAX_FIELD} players to preview the payouts.</p>;
+  if (!Number.isSafeInteger(perEntry) || perEntry <= 0) return <p className="small muted">Enter a buy-in larger than the fee to preview the payouts.</p>;
+  // The hero is in the opening field unless they choose to register late; the late rows assume the hero enters.
+  const rows: [string, number][] = [['Opening field', players - Number(draft.lateRegistration && draft.entry === 'late')]];
+  if (draft.lateRegistration) {
+    const fewest = whole(draft.lateMin);
+    const most = whole(draft.lateMax);
+    if (Number.isSafeInteger(fewest)) rows.push(['Fewest late entries', players + fewest]);
+    if (Number.isSafeInteger(most) && most !== fewest) rows.push(['Most late entries', players + most]);
+  }
+  return <>
+    <p className="small muted">
+      Paid places follow the field, as in real tournaments: {PAID_PERCENT}% of entries, rounded up, and at least two places
+      from 6 entries and three from 9.{draft.lateRegistration ? ' The places and amounts grow with late entries and lock when registration closes.' : ''}{' '}
+      Each place’s share falls steeply at the top and flattens toward the minimum cash.
+    </p>
+    <table className="library">
+      <thead><tr><th>Field</th><th>Entries</th><th>Prize pool</th><th>Places paid</th><th>Payouts</th></tr></thead>
+      <tbody>{rows.map(([label, entries]) => <tr key={label}><td>{label}</td><td>{entries}</td>
+        <td>{formatDollars(entries * perEntry)}</td><td>{paidPlaces(entries)}</td>
+        <td>{standardPayouts(entries, entries * perEntry).map((prize, i) => `${ordinal(i + 1)} ${formatDollars(prize)}`).join(' · ')}</td></tr>)}</tbody>
+    </table>
+  </>;
+}
+
+/** How the field is seated and how deep the starting stack is at the first level. */
+function FieldSummary({ draft }: { draft: Draft }) {
+  const players = whole(draft.players);
+  const stack = whole(draft.stack);
+  const firstBB = whole(draft.levels[0]?.bb ?? '');
+  if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD || !Number.isSafeInteger(stack) || stack <= 0) return null;
+  const tables = Math.ceil(players / TABLE_CAPACITY);
+  return <p className="small muted">
+    {players} players start {tables === 1 ? 'at one table' : `at ${tables} tables of up to ${TABLE_CAPACITY}`}
+    {Number.isSafeInteger(firstBB) && firstBB > 0 ? `, each with ${chipText(stack)} chips (${formatBB(stack, firstBB)} at the first level)` : ''}.
+    {' '}Start random tournament deals unequal stacks from the same total.
+  </p>;
 }
 
 function finishText(finish: NonNullable<TournamentSummary['finish']>) {
@@ -61,15 +108,18 @@ function TournamentLobby() {
     return () => { active = false; };
   }, []);
 
-  function resize(size: number) {
+  /** Keeps a generated name in step with the preset and field size, and leaves a custom name alone. */
+  function changeSetup(change: Partial<Draft>) {
     setDraft((current) => {
-      const preset = structures[current.structure];
-      const presetName = (count: number) => preset.name.replace(/^\d+/, String(count));
-      return { ...current, name: current.name === presetName(current.stacks.length) ? presetName(size) : current.name,
-        stacks: Array.from({ length: size }, (_, i) => current.stacks[i] ?? String(preset.stacks[0])),
-        payouts: Array.from({ length: size }, (_, i) => current.payouts[i] ?? '0.00'),
-      };
+      const next = { ...current, ...change };
+      if (current.name === presetName(current.preset, current.players)) next.name = presetName(next.preset, next.players);
+      return next;
     });
+  }
+
+  function choosePreset(preset: StructurePreset) {
+    setError('');
+    changeSetup({ preset, stack: String(STRUCTURE_PRESETS[preset].stack), levels: presetDraftLevels(preset) });
   }
 
   function editLevel(index: number, change: Partial<(typeof draft.levels)[number]>) {
@@ -90,14 +140,21 @@ function TournamentLobby() {
 
   async function start(randomizeStacks = false) {
     if (submitting.current) return;
+    const players = whole(draft.players);
+    const stack = whole(draft.stack);
+    const buyIn = cents(draft.buyIn);
+    if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD) { setError(`Enter 2 to ${MAX_FIELD} players.`); return; }
+    if (!Number.isSafeInteger(buyIn) || buyIn <= 0) { setError('Enter a buy-in above $0.'); return; }
+    // A fixed field pays the standard structure for its size. With registration, payouts follow the final field.
+    const standard = standardPayouts(players, players * buyIn);
     const config: TournamentConfig = {
-      name: draft.name.trim(), buyIn: cents(draft.buyIn), opponents: draft.opponents,
-      stacks: draft.stacks.map(whole), payouts: draft.payouts.map(cents),
-      ...(draft.structure === 'hyper' ? {} : { format: 'other' }),
+      name: draft.name.trim(), buyIn, opponents: draft.opponents,
+      stacks: Array<number>(players).fill(stack), payouts: Array.from({ length: players }, (_, i) => standard[i] ?? 0),
+      ...(STRUCTURE_PRESETS[draft.preset].format === 'hyper' ? {} : { format: 'other' }),
       ...(randomizeStacks ? { randomizeStacks: true } : {}),
-      ...(draft.structure === 'mtt' && draft.liveRegistration ? { registration: {
-        entry: draft.entry, lateEntries: whole(draft.lateEntries), lateLevels: whole(draft.lateLevels),
-        lateStack: whole(draft.lateStack), fee: cents(draft.fee),
+      ...(draft.lateRegistration ? { registration: {
+        entry: draft.entry, lateEntries: whole(draft.lateMin), lateEntriesMax: whole(draft.lateMax), lateLevels: whole(draft.lateLevels),
+        lateStack: stack, fee: cents(draft.fee), structure: 'standard',
       } } : {}),
       levels: draft.levels.map((level, index) => ({
         sb: whole(level.sb), bb: whole(level.bb), ante: level.anteType === 'none' ? 0 : whole(level.ante),
@@ -149,58 +206,50 @@ function TournamentLobby() {
       <form onSubmit={(event) => { event.preventDefault(); void start(); }} aria-busy={busy}>
         <section className="panel">
           <div className="toolbar"><h2>New tournament</h2><span className="spacer" />
-            <button type="button" disabled={busy} onClick={() => { setError(''); setDraft(defaultDraft(draft.structure)); }}>Reset preset</button>
+            <button type="button" disabled={busy} onClick={() => { setError(''); setDraft(defaultDraft(draft.preset)); }}>Reset preset</button>
             <button type="button" disabled={busy} onClick={() => void start(true)}>Start random tournament</button>
             <button type="submit" className="primary" disabled={busy}>{busy ? 'Starting…' : 'Start tournament'}</button>
           </div>
           {error && <p role="alert" className="field-error">{error}</p>}
           <div className="form-grid">
-            <label>Structure preset<select value={draft.structure} disabled={busy} onChange={(e) => { setError(''); setDraft(defaultDraft(e.target.value as Structure)); }}>
-              <option value="hyper">Hyper · 25 BB</option><option value="deep">Deep stack · 100 BB</option>
-              <option value="mtt">Multi-table · opens with up to 21</option>
+            <label>Structure<select value={draft.preset} disabled={busy} onChange={(e) => choosePreset(e.target.value as StructurePreset)}>
+              {(Object.keys(STRUCTURE_PRESETS) as StructurePreset[]).map((key) => {
+                const { label, stack, handsPerLevel } = STRUCTURE_PRESETS[key];
+                return <option key={key} value={key}>{label} · {stack / presetLevels(key)[0].bb} BB · {handsPerLevel} hands per level</option>;
+              })}
             </select></label>
             <label>Tournament name<input maxLength={80} value={draft.name} disabled={busy} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-            <label>Players<select value={draft.stacks.length} disabled={busy || draft.structure === 'mtt'} onChange={(e) => resize(Number(e.target.value))}>
-              {draft.structure === 'mtt' ? <option>{MTT_DEFAULTS.stacks.length}</option> : Array.from({ length: 6 }, (_, i) => <option key={i + 2}>{i + 2}</option>)}
-            </select></label>
+            <label>Players at the start<input inputMode="numeric" value={draft.players} disabled={busy} onChange={(e) => changeSetup({ players: e.target.value })} /></label>
+            <label>Starting stack (chips)<input inputMode="numeric" value={draft.stack} disabled={busy} onChange={(e) => setDraft({ ...draft, stack: e.target.value })} /></label>
             <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
             <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
               <option value="mixed">Random mix</option>
               {OPPONENT_TYPES.map((type) => <option key={type} value={type}>All {OPPONENT_LABEL[type]}</option>)}
             </select></label>
           </div>
+          <FieldSummary draft={draft} />
         </section>
-        {draft.structure === 'mtt' && <section className="panel">
-          <h2>MTT registration</h2>
-          <label className="inline"><input type="checkbox" checked={draft.liveRegistration} disabled={busy}
-            onChange={(e) => setDraft({ ...draft, liveRegistration: e.target.checked })} /> Simulate regular and late registration</label>
-          {draft.liveRegistration && <div className="form-grid">
-            <label>When to enter<select value={draft.entry} disabled={busy} onChange={(e) => setDraft({ ...draft, entry: e.target.value as typeof draft.entry })}>
-              <option value="regular">Register before the first hand</option><option value="late">Watch first and register late</option>
-            </select></label>
-            <label>Late opponents<input inputMode="numeric" value={draft.lateEntries} disabled={busy} onChange={(e) => setDraft({ ...draft, lateEntries: e.target.value })} /></label>
-            <label>Last late-registration level<input inputMode="numeric" value={draft.lateLevels} disabled={busy} onChange={(e) => setDraft({ ...draft, lateLevels: e.target.value })} /></label>
-            <label>Late-entry stack (chips)<input inputMode="numeric" value={draft.lateStack} disabled={busy} onChange={(e) => setDraft({ ...draft, lateStack: e.target.value })} /></label>
-            <label>Fee included in buy-in ($)<input inputMode="decimal" value={draft.fee} disabled={busy} onChange={(e) => setDraft({ ...draft, fee: e.target.value })} /></label>
-          </div>}
-        </section>}
         <section className="panel">
-          <h2>Starting stacks (chips)</h2>
-          <p className="muted small">A random tournament redistributes the total starting chips into unequal stacks.</p>
-          <div className="form-grid">
-            {draft.stacks.map((value, i) => <label key={i}>{i === 0 ? 'Your stack' : `Player ${i + 1}`}
-              <input inputMode="numeric" value={value} disabled={busy}
-                onChange={(e) => setDraft({ ...draft, stacks: draft.stacks.map((stack, index) => index === i ? e.target.value : stack) })} />
-            </label>)}
-          </div>
-          <h2>{draft.structure === 'mtt' && draft.liveRegistration ? 'Payout weights' : 'Payouts ($)'}</h2>
-          {draft.structure === 'mtt' && draft.liveRegistration && <p className="small muted">These amounts set each place’s share of the prize pool as it grows.</p>}
-          <div className="form-grid">
-            {draft.payouts.map((value, i) => <label key={i}>{ordinal(i + 1)} place
-              <input inputMode="decimal" value={value} disabled={busy}
-                onChange={(e) => setDraft({ ...draft, payouts: draft.payouts.map((prize, index) => index === i ? e.target.value : prize) })} />
-            </label>)}
-          </div>
+          <h2>Late registration</h2>
+          <label className="inline"><input type="checkbox" checked={draft.lateRegistration} disabled={busy}
+            onChange={(e) => setDraft({ ...draft, lateRegistration: e.target.checked })} /> Allow late registration</label>
+          {draft.lateRegistration && <>
+            <div className="form-grid">
+              <label>When to enter<select value={draft.entry} disabled={busy} onChange={(e) => setDraft({ ...draft, entry: e.target.value as Draft['entry'] })}>
+                <option value="regular">Register before the first hand</option><option value="late">Watch first and register late</option>
+              </select></label>
+              <label>Fewest late entries<input inputMode="numeric" value={draft.lateMin} disabled={busy} onChange={(e) => setDraft({ ...draft, lateMin: e.target.value })} /></label>
+              <label>Most late entries<input inputMode="numeric" value={draft.lateMax} disabled={busy} onChange={(e) => setDraft({ ...draft, lateMax: e.target.value })} /></label>
+              <label>Last late-registration level<input inputMode="numeric" value={draft.lateLevels} disabled={busy} onChange={(e) => setDraft({ ...draft, lateLevels: e.target.value })} /></label>
+              <label>Fee included in buy-in ($)<input inputMode="decimal" value={draft.fee} disabled={busy} onChange={(e) => setDraft({ ...draft, fee: e.target.value })} /></label>
+            </div>
+            <p className="small muted">The number of late opponents is drawn from this range when the event starts and stays hidden until they arrive.
+              Late entrants get the full starting stack. The fee stays out of the prize pool.</p>
+          </>}
+        </section>
+        <section className="panel">
+          <h2>Payouts</h2>
+          <StandardPayoutPreview draft={draft} />
         </section>
         <section className="panel">
           <h2>Blind schedule</h2>
@@ -374,9 +423,11 @@ function RunningTournament({ id }: { id: string }) {
           <div className="fact"><span className="fact-label">Late entries</span><strong>{registration.late}</strong></div>
           <div className="fact"><span className="fact-label">Total entries</span><strong>{registration.entries}</strong></div>
           <div className="fact"><span className="fact-label">{registrationOpen ? 'Current prize pool' : 'Final prize pool'}</span><strong>{formatDollars(registration.prizePool)}</strong></div>
+          <div className="fact"><span className="fact-label">{registrationOpen ? 'Places paid so far' : 'Places paid'}</span><strong>{registration.placesPaid}</strong></div>
         </div>
         <p className="small muted">{registrationOpen ? `Registration closes after level ${registration.cutoff}. Each entry adds ${formatDollars(registration.perEntry)} to the pool.`
-          : 'The entry count and payouts are locked.'}</p>
+          : 'The entry count and payouts are locked.'}
+          {config.registration?.structure === 'standard' && ` ${PAID_PERCENT}% of entries are paid, rounded up${registrationOpen ? ', so more places pay as the field grows' : ''}.`}</p>
         {run.entryStatus === 'eliminated' && <p>You’re out. Simulate the remaining registration rounds to confirm your finish and prize.</p>}
         {run.entryStatus === 'missed' && <p>You didn’t enter this tournament.</p>}
         <div className="row wrap">
