@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DrillResultInput } from '../src/engine/attempts.ts';
+import { actionKind, mixFromKeys, referenceMix, spotTrends } from '../src/engine/trends.ts';
 import { InvalidDrillError, NotFoundError, Store } from './db.ts';
 import { createApp } from './main.ts';
 
@@ -147,6 +148,44 @@ describe('review API edge cases', () => {
       expect(badRetry.status).toBe(400);
       expect((await badRetry.json()).error).toContain('saved departure');
       expect(store.getAttempt('root')?.archivedAt).toBeNull();
+    } finally {
+      await new Promise<void>((done) => app.close(() => done()));
+    }
+  });
+});
+
+describe('drill evidence for trends', () => {
+  it('judges counted actions on the revision drilled, departures on their saved snapshot, and keeps archived departures', () => {
+    const id = 'starter-cash-btn-vs-co';
+    const r1 = store.getChart(id)!;
+    const ajo = referenceMix(r1.chart, 'AJo');
+    store.recordDrillResult(drill({ chartRevision: r1.revision }), 'c1');
+    store.recordDrillResult(drill({ chartRevision: r1.revision }), 'c2');
+    const departure = store.recordDrillResult(drill({ chartRevision: r1.revision, action: fold }), 'd1');
+    store.setAttemptArchived('d1', true);
+
+    // Change AJo to always fold: earlier evidence must keep the old reference.
+    const edited = structuredClone(r1.chart);
+    edited.frequencies.AJo = { fold: 100 };
+    const r2 = store.saveChart(edited, 'Fold AJo', r1.revision);
+    store.recordDrillResult(drill({ chartRevision: r2.revision, action: fold }), 'c3');
+
+    const evidence = store.drillEvidence();
+    const counted = evidence.filter((e) => e.chartRevision === r1.revision && e.action === actionKind(departure.grade.chosen.kind) && e.count === 1);
+    expect(counted).toHaveLength(1); // the departure, kept although archived
+    expect(counted[0].reference).toEqual(mixFromKeys(departure.grade.options));
+    expect(evidence.find((e) => e.chartRevision === r1.revision && e.action === 'call')).toMatchObject({ count: 2, reference: ajo, handClass: 'AJo', sample: 'drill' });
+    expect(evidence.find((e) => e.chartRevision === r2.revision)).toMatchObject({ action: 'fold', count: 1, reference: { fold: 100, call: 0, raise: 0 } });
+    expect(spotTrends(evidence).map((t) => t.decisions)).toEqual([4]);
+  });
+
+  it('is served by the API', async () => {
+    store.recordDrillResult(drill(), 'c1');
+    const app = createApp(store).listen(0, '127.0.0.1');
+    try {
+      await once(app, 'listening');
+      const res = await fetch(`http://127.0.0.1:${(app.address() as AddressInfo).port}/api/trends/drills`);
+      expect(await res.json()).toMatchObject([{ sample: 'drill', handClass: 'AJo', action: 'call', count: 1 }]);
     } finally {
       await new Promise<void>((done) => app.close(() => done()));
     }

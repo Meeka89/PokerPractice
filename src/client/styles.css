@@ -297,3 +297,9 @@ table.freq-table tr.chosen { background: #1f5fae44; font-weight: 700; }
 .opponent-list { list-style: none; padding: 0; margin: 0 0 6px; display: flex; flex-direction: column; gap: 4px; }
 /* Drills: the chart-group menu names the game, table size, depth and count, so give it two columns. */
 .drill-chart-filters > label:first-child { grid-column: span 2; }
+
+/* ---------- Milestone 4: trends ---------- */
+.trend-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+.trend-card summary { cursor: pointer; }
+tr.trend-contributes { background: #3a1d2266; }
+a.button-link { display: inline-block; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 6px; text-decoration: none; }

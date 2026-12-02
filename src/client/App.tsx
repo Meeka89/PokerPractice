@@ -8,6 +8,7 @@ import { PostflopCharts } from './PostflopCharts.tsx';
 import { DrillPage } from './DrillPage.tsx';
 import { DrillHistory } from './DrillHistory.tsx';
 import { ObservedPage } from './ObservedPage.tsx';
+import { TrendsPage } from './TrendsPage.tsx';
 import { PlayPage } from './PlayPage.tsx';
 import { PracticeResultsPage } from './PracticeResultsPage.tsx';
 import { OpponentsPage } from './OpponentsPage.tsx';
@@ -51,6 +52,7 @@ export function App() {
   else if (route[0] === 'drill' && route[1]) page = <DrillPage key={location.hash} chartId={route[1]} />;
   else if (route[0] === 'drills') page = <DrillHistory />;
   else if (route[0] === 'observed') page = <ObservedPage />;
+  else if (route[0] === 'trends') page = <TrendsPage />;
   else if (route[0] === 'practice-results') page = <PracticeResultsPage />;
   else if (route[0] === 'play' && route[1] === 'icm') page = <Suspense fallback={<p>Loading payout practice…</p>}><IcmPracticePage /></Suspense>;
   else if (route[0] === 'play' && route[1] === 'tournaments') page = <Suspense fallback={<p>Loading tournaments…</p>}>
@@ -68,6 +70,7 @@ export function App() {
           <a href="#/charts">Charts</a>
           <a href="#/drills">Drills</a>
           <a href="#/observed">Observed play</a>
+          <a href="#/trends">Trends</a>
           <a href="#/play">Play</a>
           <a href="#/opponents">Opponents</a>
           <a href="#/presets">Presets</a>

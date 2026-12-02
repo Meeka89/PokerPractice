@@ -170,6 +170,7 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
         if (resource === 'drills' && id === 'progress' && !sub && method === 'GET') return send(res, 200, store.drillProgress());
         if (resource === 'decisions' && !id && method === 'GET') return send(res, 200, store.listDecisions());
         if (resource === 'observed' && !id && method === 'GET') return send(res, 200, store.observedHands());
+        if (resource === 'trends' && id === 'drills' && !sub && method === 'GET') return send(res, 200, store.drillEvidence());
         if (resource === 'practice-results' && !id && method === 'GET') return send(res, 200, store.practiceResults());
         if (resource === 'icm-attempts' && !id && method === 'GET') return send(res, 200, store.listIcmAttempts());
         if (resource === 'icm-attempts' && id && !sub && method === 'PUT') {

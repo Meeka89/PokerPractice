@@ -19,6 +19,7 @@ import { observeHand, type ObservedHand } from '../src/engine/observed.ts';
 import { practiceResult, type PracticeResult } from '../src/engine/practiceResults.ts';
 import { buildDrillHand, drillActionProblem } from '../src/engine/drill.ts';
 import { starterCharts } from '../src/engine/starterCharts.ts';
+import { actionKind, mixFromKeys, referenceMix, type TrendEvidence } from '../src/engine/trends.ts';
 import { lowStakesCharts } from '../src/engine/lowStakesCharts.ts';
 import { tournamentStackCharts } from '../src/engine/tournamentStackCharts.ts';
 import { headsUpCharts } from '../src/engine/headsUpCharts.ts';
@@ -753,6 +754,39 @@ export class Store {
     return (this.db.prepare('SELECT * FROM drill_counts ORDER BY last_at DESC').all() as {
       chart_id: string; chart_revision: number; hand_class: string; action_key: string; count: number; last_at: string;
     }[]).map((r) => ({ chartId: r.chart_id, chartRevision: r.chart_revision, handClass: r.hand_class, actionKey: r.action_key, count: r.count, lastAt: r.last_at }));
+  }
+
+  /**
+   * Every drill decision as trend evidence, each judged against the chart
+   * revision it was drilled on: counted (supported) actions use that
+   * revision's frequencies, and departures use the frequencies saved with them.
+   * Archived departures still count: archiving only hides them from review.
+   */
+  drillEvidence(): TrendEvidence[] {
+    const revisions = new Map<string, ChartRevision | null>();
+    const revisionOf = (id: string, revision: number) => {
+      const key = `${id}:${revision}`;
+      if (!revisions.has(key)) revisions.set(key, this.getChart(id, revision));
+      return revisions.get(key)!;
+    };
+    const evidence: TrendEvidence[] = [];
+    for (const c of this.drillCounts()) {
+      const rev = revisionOf(c.chartId, c.chartRevision);
+      if (!rev) continue;
+      evidence.push({
+        sample: 'drill', source: { kind: 'drill' }, date: c.lastAt.slice(0, 10), chartId: c.chartId, chartRevision: c.chartRevision,
+        chartName: rev.chart.name, spot: rev.chart.spot, handClass: c.handClass, action: actionKind(c.actionKey),
+        reference: referenceMix(rev.chart, c.handClass), count: c.count, depth: rev.chart.spot.depth,
+      });
+    }
+    for (const a of this.listAttempts()) {
+      evidence.push({
+        sample: 'drill', source: { kind: 'drill' }, date: a.createdAt.slice(0, 10), chartId: a.chartId, chartRevision: a.chartRevision,
+        chartName: a.chartName, spot: a.spot, handClass: a.handClass, action: actionKind(a.action.kind),
+        reference: mixFromKeys(a.grade.options), count: 1, depth: a.spot.depth,
+      });
+    }
+    return evidence;
   }
 
   /** Combines counted actions and saved departures against each original chart revision. */

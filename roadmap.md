@@ -168,7 +168,7 @@ In hand entry, let the player mark each opponent seat as regular, unknown, or ro
 
 **Opponent realism follow-up.** Fallback preflop play defends less against oversized opens while keeping the response to standard opens close to its baseline. Postflop decisions use position, board texture, pot odds from contestable chips, and the players still in the hand. Bet sizes track the blind and context, and ordinary bets can leave chips behind. Saved profile revisions keep the rules that produced them. The audit ran 360 seeded cash and tournament hands per version across the three profiles. All 720 hands completed legally and conserved chips. Opponent all-in actions went from 78 to 44 in those samples. Chrome replayed the same river overbet spot and confirmed the revised regular folded the marginal pair.
 
-## Milestone 4 — Explain decisions and surface recurring leaks
+## Milestone 4 — Explain decisions and surface recurring leaks ✅ Complete (verified 2026-12-02)
 
 Review real and simulated hands using only information available at each decision. Each review should identify the action, alternatives considered, comparison method, assumptions, and any missing inputs.
 
@@ -222,6 +222,16 @@ The sample selector separates random and custom deals. The graph reports blind-s
 The forced-post check verified that a tournament BB fold shows −2 BB in actual net and 0 BB after posting. Chrome checked both lines with random-only, custom-only and targeted samples, and confirmed that opening and reloading a hand still works.
 
 **Done when** the player can open a possible overfolding trend, inspect every contributing decision, see why it was flagged, and practice comparable spots. Winning and losing the same recorded runout-independent decision yields the same strategic assessment.
+
+**Trends.** The Trends page compares preflop action rates with the reference charts, for real cash hands, real tournament hands, simulated hands and drills, each kept separate.
+- **The comparison:** each decision adds the chart's frequencies for the exact hand held, so mixed strategies and uneven deals are accounted for. Spots are grouped by game, table size, depth, hero position and action faced.
+- **Flagging:** a trend is flagged when a spot has at least 10 decisions, and an action was taken at least 2 times more or less than expected, by at least 2 standard deviations. When every hand in the spot has a pure chart action, each extra action is a departure and the flag says so.
+- **Flagged trends:** each shows why it was flagged, with the counts and percentages. It also shows the chart revisions, the sample dates, and every contributing decision, which opens at its replay step. The decisions that make up the gap are marked. A per-hand table tracks mixed strategies, and practice links drill the hands behind the gap.
+- **References:** logged hands use the current chart revision. Drills use the revision drilled, including archived departures. Decisions without cards or without a matching chart are listed with the reason.
+
+**Verified.** Twelve logged big-blind defences against a button open produced "Possible overfolding": 10 folds against 4 expected, with the six folded small pairs marked. A hand without cards was listed as not comparable. A marked decision opened at its replay step, and the practice link drilled only those pairs. The drill then counted in the separate Drills sample. Tests cover the statistics, a mixed strategy, small and chance-sized gaps, pure-chart departures, separate samples, missing cards, drill evidence that keeps its revision after a chart edit, and identical evidence from a won and a lost runout of the same decision.
+
+**Known limits:** trends cover preflop charted spots only. Postflop leaks still rely on per-decision review. Opponents and sizes are combined within a spot. Logged and simulated hands are compared with the current chart revision rather than the revision current when they were played.
 
 ## Milestone 5 — Add payout-aware hyper practice
 
