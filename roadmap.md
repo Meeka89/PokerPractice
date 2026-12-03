@@ -263,7 +263,7 @@ Use the same engine as regular play for betting, all-ins, side pots, ties and aw
 
 **Single-table milestone implemented.** Play → Hyper tournament opens the seven-player preset, with support for two to seven players, editable chip stacks, custom prizes and completed-hand blind levels. Each hero decision is saved. Completed hands and the tournament settlement are written together, with replays retaining the level, chart references used and original chip amounts. Event results have their own history. Multiple tables remain a later extension.
 
-**Random tournaments.** Start random tournament redistributes the chosen starting chip total among the selected players and picks the opening button. It carries through the selected blind levels, payouts, and opponent setting. Each event keeps its original randomly dealt stacks with its saved state.
+**Random tournaments.** The Random stacks option redistributes the chosen starting chip total among the selected players and picks the opening button. It carries through the selected blind levels, payouts, and opponent setting. Each event keeps its original randomly dealt stacks with its saved state.
 
 **Short-handed preflop charts.** Three- to five-player tournament hands can use the six-max references for the seats nearest the button. Three-handed starts with BTN, four-handed with CO, and five-handed with HJ. Actual positions, stack depths, legal actions, and the chart revision travel with the review.
 

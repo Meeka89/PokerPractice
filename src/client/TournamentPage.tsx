@@ -54,6 +54,34 @@ function MixSummary({ buyIn }: { buyIn: number }) {
     Higher buy-ins draw more regulars. Regulars follow the study charts before the flop, unknowns half the time, and rookies and maniacs play their own ranges.</p>;
 }
 
+/** One line describing the event the form will start: seating, depth, late registration and what it pays. */
+function EventSummary({ draft }: { draft: Draft }) {
+  const players = whole(draft.players);
+  const stack = whole(draft.stack);
+  const firstBB = whole(draft.levels[0]?.bb ?? '');
+  const perEntry = cents(draft.buyIn) - (draft.lateRegistration ? cents(draft.fee) : 0);
+  if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD || !Number.isSafeInteger(stack) || stack <= 0) {
+    return <p className="small muted">Enter 2 to {MAX_FIELD} players and a starting stack.</p>;
+  }
+  const tables = Math.ceil(players / TABLE_CAPACITY);
+  const parts = [
+    `${players} players ${tables === 1 ? 'at one table' : `at ${tables} tables`}`,
+    `${chipText(stack)} chips${Number.isSafeInteger(firstBB) && firstBB > 0 ? ` (${formatBB(stack, firstBB)})` : ''}`,
+  ];
+  const fewest = whole(draft.lateMin);
+  const most = whole(draft.lateMax);
+  if (draft.lateRegistration) {
+    const range = Number.isSafeInteger(fewest) && Number.isSafeInteger(most) ? fewest === most ? `${fewest}` : `${fewest}–${most}` : 'some';
+    parts.push(`late registration through level ${draft.lateLevels}, ${range} more entries${draft.entry === 'late' ? ', you register late' : ''}`);
+  } else parts.push('no late registration');
+  // Payouts follow the final field; with late registration this is the opening field's minimum.
+  const entries = players - Number(draft.lateRegistration && draft.entry === 'late');
+  if (Number.isSafeInteger(perEntry) && perEntry > 0) {
+    parts.push(`pays ${paidPlaces(entries)}${draft.lateRegistration ? '+' : ''} places from ${formatDollars(entries * perEntry)}${draft.lateRegistration ? '+' : ''}`);
+  }
+  return <p className="muted">{parts.join(' · ')}</p>;
+}
+
 /** Payouts follow the final field. Shows the opening field and, with late registration, the fewest and most entries. */
 function StandardPayoutPreview({ draft }: { draft: Draft }) {
   const players = whole(draft.players);
@@ -83,26 +111,50 @@ function StandardPayoutPreview({ draft }: { draft: Draft }) {
   </>;
 }
 
-/** How the field is seated and how deep the starting stack is at the first level. */
-function FieldSummary({ draft }: { draft: Draft }) {
-  const players = whole(draft.players);
-  const stack = whole(draft.stack);
-  const firstBB = whole(draft.levels[0]?.bb ?? '');
-  if (!Number.isSafeInteger(players) || players < 2 || players > MAX_FIELD || !Number.isSafeInteger(stack) || stack <= 0) return null;
-  const tables = Math.ceil(players / TABLE_CAPACITY);
-  return <p className="small muted">
-    {players} players start {tables === 1 ? 'at one table' : `at ${tables} tables of up to ${TABLE_CAPACITY}`}
-    {Number.isSafeInteger(firstBB) && firstBB > 0 ? `, each with ${chipText(stack)} chips (${formatBB(stack, firstBB)} at the first level)` : ''}.
-    {' '}Start random tournament deals unequal stacks from the same total.
-  </p>;
-}
-
 function finishText(finish: NonNullable<TournamentSummary['finish']>) {
   return `${finish.tied > 1 ? 'Tied for ' : ''}${ordinal(finish.place)} · ${formatDollars(finish.prize)} prize`;
 }
 
+function statusText(entry: TournamentSummary) {
+  if (entry.finish) return finishText(entry.finish);
+  if (entry.entryStatus === 'waiting') return 'Watching · registration open';
+  if (entry.entryStatus === 'missed') return 'Entry closed';
+  if (entry.entryStatus === 'eliminated') return 'Eliminated · registration open';
+  return `${entry.remaining} of ${entry.fieldSize} players left`;
+}
+
+const RECENT_ROWS = 8;
+
+/** Unfinished events to resume first, then finished ones, newest first, with older rows behind "Show all". */
+function SavedTournaments({ list }: { list: TournamentSummary[] }) {
+  const [showAll, setShowAll] = useState(false);
+  const open = list.filter((entry) => !entry.finish && entry.entryStatus !== 'missed');
+  const past = list.filter((entry) => !open.includes(entry));
+  const shown = showAll ? past : past.slice(0, RECENT_ROWS);
+  const row = (entry: TournamentSummary) => <tr key={entry.id}>
+    <th scope="row"><a href={`#/play/tournaments/${entry.id}`}>{entry.name}</a>{entry.randomized && <span className="badge">Random stacks</span>}</th>
+    <td>{new Date(entry.createdAt).toLocaleDateString()}</td><td>{entry.completed}</td><td>{formatDollars(entry.buyIn)}</td>
+    <td>{statusText(entry)}</td><td>{entry.finish ? formatDollars(entry.finish.prize - entry.buyIn) : '—'}</td>
+  </tr>;
+  const head = <thead><tr><th>Tournament</th><th>Started</th><th>Hands</th><th>Buy-in</th><th>Status</th><th>Profit</th></tr></thead>;
+  return <>
+    {!!open.length && <section className="panel">
+      <h2>In progress</h2>
+      <table className="library">{head}<tbody>{open.map(row)}</tbody></table>
+    </section>}
+    {!!past.length && <section className="panel">
+      <h2>Past tournaments</h2>
+      <table className="library">{head}<tbody>{shown.map(row)}</tbody></table>
+      {past.length > RECENT_ROWS && <button type="button" className="link-button" onClick={() => setShowAll(!showAll)}>
+        {showAll ? 'Show recent only' : `Show all ${past.length}`}
+      </button>}
+    </section>}
+  </>;
+}
+
 function TournamentLobby() {
   const [draft, setDraft] = useState(defaultDraft);
+  const [randomStacks, setRandomStacks] = useState(false);
   const [list, setList] = useState<TournamentSummary[] | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [error, setError] = useState('');
@@ -146,7 +198,7 @@ function TournamentLobby() {
     }] });
   }
 
-  async function start(randomizeStacks = false) {
+  async function start(randomizeStacks: boolean) {
     if (submitting.current) return;
     const players = whole(draft.players);
     const stack = whole(draft.stack);
@@ -189,62 +241,50 @@ function TournamentLobby() {
 
   return (
     <div className="play">
-      <div className="toolbar"><a href="#/play">← Play</a><h1>Tournament practice</h1><span className="spacer" />
-        <a href="#/play/tournaments/registration">MTT registration preview</a>
+      <div className="toolbar"><a href="#/play">← Play</a><h1>Tournaments</h1><span className="spacer" />
+        <a href="#/play/tournaments/registration" className="small">MTT registration preview</a>
       </div>
       {historyError && <p className="field-error" role="alert">Could not load saved tournaments. {historyError}</p>}
       {list === null && !historyError && <p>Loading tournaments…</p>}
       {list && <TournamentBankroll entries={list} buyIn={cents(draft.buyIn)} />}
-      {!!list?.length && (
-        <section className="panel">
-          <h2>Saved tournaments</h2>
-          <table className="library">
-            <thead><tr><th>Tournament</th><th>Started</th><th>Level</th><th>Hands</th><th>Buy-in</th><th>Profit</th><th>Status</th><th /></tr></thead>
-            <tbody>{list.map((entry) => <tr key={entry.id}>
-              <td>{entry.name}{entry.randomized && <span className="badge">Random stacks</span>}</td>
-              <td>{new Date(entry.createdAt).toLocaleString()}</td><td>{entry.level}</td><td>{entry.completed}</td>
-              <td>{formatDollars(entry.buyIn)}</td><td>{entry.finish ? formatDollars(entry.finish.prize - entry.buyIn) : '—'}</td>
-              <td>{entry.finish ? finishText(entry.finish) : entry.entryStatus === 'waiting' ? 'Watching' : entry.entryStatus === 'missed' ? 'Entry closed'
-                : entry.entryStatus === 'eliminated' ? 'Eliminated · registration open' : `${entry.remaining} of ${entry.fieldSize} players left`}</td>
-              <td><a href={`#/play/tournaments/${entry.id}`}>{entry.finish ? 'View results' : entry.entryStatus === 'missed' ? 'View field' : 'Resume'}</a></td>
-            </tr>)}</tbody>
-          </table>
-        </section>
-      )}
-      <form onSubmit={(event) => { event.preventDefault(); void start(); }} aria-busy={busy}>
-        <section className="panel">
-          <div className="toolbar"><h2>New tournament</h2><span className="spacer" />
-            <button type="button" disabled={busy} onClick={() => { setError(''); setDraft(defaultDraft(draft.preset)); }}>Reset preset</button>
-            <button type="button" disabled={busy} onClick={() => void start(true)}>Start random tournament</button>
-            <button type="submit" className="primary" disabled={busy}>{busy ? 'Starting…' : 'Start tournament'}</button>
-          </div>
-          {error && <p role="alert" className="field-error">{error}</p>}
+      <form className="panel" onSubmit={(event) => { event.preventDefault(); void start(randomStacks); }} aria-busy={busy}>
+        <h2>New tournament</h2>
+        <div className="form-grid">
+          <label className="wide">Structure<select value={draft.preset} disabled={busy} onChange={(e) => choosePreset(e.target.value as StructurePreset)}>
+            {(Object.keys(STRUCTURE_PRESETS) as StructurePreset[]).map((key) => {
+              const { label, stack, handsPerLevel } = STRUCTURE_PRESETS[key];
+              return <option key={key} value={key}>{label} · {stack / presetLevels(key)[0].bb} BB · {handsPerLevel} hands per level</option>;
+            })}
+          </select></label>
+          <label>Players at the start<input inputMode="numeric" value={draft.players} disabled={busy} onChange={(e) => changeSetup({ players: e.target.value })} /></label>
+          <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
+          <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
+            <option value="mixed">Mix for the buy-in</option>
+            {OPPONENT_TYPES.map((type) => <option key={type} value={type}>All {OPPONENT_LABEL[type]}</option>)}
+          </select></label>
+        </div>
+        <EventSummary draft={draft} />
+        <div className="row wrap">
+          <label className="inline" title="Deals unequal stacks from the same chip total and picks a random opening button.">
+            <input type="checkbox" checked={randomStacks} disabled={busy} onChange={(e) => setRandomStacks(e.target.checked)} /> Random stacks
+          </label>
+          <span className="spacer" />
+          <button type="submit" className="primary" disabled={busy}>{busy ? 'Starting…' : 'Start tournament'}</button>
+        </div>
+        {error && <p role="alert" className="field-error">{error}</p>}
+        <details className="advanced">
+          <summary>Customize name, stacks, late registration, payouts and blinds</summary>
           <div className="form-grid">
-            <label>Structure<select value={draft.preset} disabled={busy} onChange={(e) => choosePreset(e.target.value as StructurePreset)}>
-              {(Object.keys(STRUCTURE_PRESETS) as StructurePreset[]).map((key) => {
-                const { label, stack, handsPerLevel } = STRUCTURE_PRESETS[key];
-                return <option key={key} value={key}>{label} · {stack / presetLevels(key)[0].bb} BB · {handsPerLevel} hands per level</option>;
-              })}
-            </select></label>
             <label>Tournament name<input maxLength={80} value={draft.name} disabled={busy} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-            <label>Players at the start<input inputMode="numeric" value={draft.players} disabled={busy} onChange={(e) => changeSetup({ players: e.target.value })} /></label>
             <label>Starting stack (chips)<input inputMode="numeric" value={draft.stack} disabled={busy} onChange={(e) => setDraft({ ...draft, stack: e.target.value })} /></label>
-            <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
-            <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
-              <option value="mixed">Mix for the buy-in</option>
-              {OPPONENT_TYPES.map((type) => <option key={type} value={type}>All {OPPONENT_LABEL[type]}</option>)}
-            </select></label>
           </div>
           {draft.opponents === 'mixed' && <MixSummary buyIn={cents(draft.buyIn)} />}
-          <FieldSummary draft={draft} />
-        </section>
-        <section className="panel">
-          <h2>Late registration</h2>
+          <h3>Late registration</h3>
           <label className="inline"><input type="checkbox" checked={draft.lateRegistration} disabled={busy}
             onChange={(e) => setDraft({ ...draft, lateRegistration: e.target.checked })} /> Allow late registration</label>
           {draft.lateRegistration && <>
             <div className="form-grid">
-              <label>When to enter<select value={draft.entry} disabled={busy} onChange={(e) => setDraft({ ...draft, entry: e.target.value as Draft['entry'] })}>
+              <label className="wide">When to enter<select value={draft.entry} disabled={busy} onChange={(e) => setDraft({ ...draft, entry: e.target.value as Draft['entry'] })}>
                 <option value="regular">Register before the first hand</option><option value="late">Watch first and register late</option>
               </select></label>
               <label>Fewest late entries<input inputMode="numeric" value={draft.lateMin} disabled={busy} onChange={(e) => setDraft({ ...draft, lateMin: e.target.value })} /></label>
@@ -255,13 +295,11 @@ function TournamentLobby() {
             <p className="small muted">The number of late opponents is drawn from this range when the event starts and stays hidden until they arrive.
               Late entrants get the full starting stack. The fee stays out of the prize pool.</p>
           </>}
-        </section>
-        <section className="panel">
-          <h2>Payouts</h2>
+          <h3>Payouts</h3>
           <StandardPayoutPreview draft={draft} />
-        </section>
-        <section className="panel">
-          <h2>Blind schedule</h2>
+          <h3>Blind schedule · {draft.levels.length} {draft.levels.length === 1 ? 'level' : 'levels'}</h3>
+          <details>
+            <summary>Edit levels</summary>
           <table className="library tournament-levels">
             <thead><tr><th>Level</th><th>Small blind</th><th>Big blind</th><th>Ante type</th><th>Ante</th><th>Completed hands</th><th /></tr></thead>
             <tbody>{draft.levels.map((level, index) => <tr key={index}>
@@ -281,8 +319,13 @@ function TournamentLobby() {
             </tr>)}</tbody>
           </table>
           <button type="button" disabled={busy} onClick={addLevel}>Add level</button>
-        </section>
+          </details>
+          <div className="row wrap">
+            <button type="button" disabled={busy} onClick={() => { setError(''); setDraft(defaultDraft(draft.preset)); }}>Reset to the preset</button>
+          </div>
+        </details>
       </form>
+      {list && <SavedTournaments list={list} />}
     </div>
   );
 }
@@ -381,8 +424,13 @@ function RunningTournament({ id }: { id: string }) {
     ? `Next hand · Level ${run.nextLevel} · ${chipText(next.sb)}/${chipText(next.bb)}`
     : run.handsUntilIncrease === null ? 'Final level'
     : `${chipText(next.sb)}/${chipText(next.bb)} in ${run.handsUntilIncrease} ${run.handsUntilIncrease === 1 ? 'hand' : 'hands'}`;
-  const leaderboard = <section className="panel">
-    <h2>Chip leaderboard</h2>
+  const heroRank = active.findIndex((player) => player.seat === 1);
+  const heroStanding = heroRank < 0 ? null : active[heroRank];
+  // Ties share the higher rank, as in the table below.
+  const heroPosition = heroStanding ? 1 + active.findIndex((player) => player.stack === heroStanding.stack) : null;
+  const leaderboard = <details className="panel" open={!hand || !!finish}>
+    <summary>Chip leaderboard{heroStanding && heroPosition !== null && <span className="muted">
+      {' · '}you’re {ordinal(heroPosition)} of {remaining} with {formatBB(heroStanding.stack, level.bb)}</span>}</summary>
     {hand && !settled && <p className="small muted">Stacks at the start of the hand</p>}
     <table className="library">
       <thead><tr><th>Rank</th><th>Player</th>{field && <th>Table · Seat</th>}<th>Chips</th><th>Stack in BB</th><th>Finish</th></tr></thead>
@@ -397,34 +445,76 @@ function RunningTournament({ id }: { id: string }) {
         </tr>;
       })}</tbody>
     </table>
-  </section>;
+  </details>;
+
+  const moveNotice = heroMoved ? <p role="status">
+    {heroMoves[0].reason === 'break' ? `Table ${heroMoves[0].fromTable} broke.` : 'Tables balanced.'}{' '}
+    You moved from Table {heroMoves[0].fromTable} · Seat {heroMoves[0].fromSeat} to Table {heroMoved.toTable} · Seat {heroMoved.toSeat}.
+    {hand && replay?.positions[hand.heroSeat] === 'BB' && ' You post the big blind this hand.'}
+  </p> : table?.number !== undefined && last?.tableNumber !== undefined && last.tableNumber !== table.number
+    ? <p role="status">Moved from Table {last.tableNumber} to Table {table.number}.</p> : null;
+  const canEnter = watching && registrationOpen;
+  const canDealFirst = !hand && canDeal;
+  const outText = run.entryStatus === 'eliminated'
+    ? 'You’re out. Simulate the remaining registration rounds to confirm your finish and prize, or play out the rest of the field.'
+    : run.entryStatus === 'missed' ? 'You didn’t enter this tournament.' : null;
+  const showNotices = !!(moveNotice || finish || outText || canEnter || canSimulate || canDealFirst || canPlayOut || winner || error);
+  const anteText = level.ante > 0 ? ` · ante ${chipText(level.ante)}${level.anteType === 'bb' ? ' (BB)' : level.anteType === 'each' ? ' each' : ''}` : '';
 
   return (
     <div className="play">
       <div className="toolbar"><a href="#/play/tournaments">← Tournaments</a><h1>{run.name}</h1>
         {run.randomized && <span className="badge">Random stacks</span>}
       </div>
-      <section className="panel">
-        <div className="facts">
-          <div className="fact"><span className="fact-label">Blind level</span><strong>{run.level}</strong></div>
-          <div className="fact"><span className="fact-label">Blinds (chips)</span><strong>{chipText(level.sb)} / {chipText(level.bb)}</strong></div>
-          <div className="fact"><span className="fact-label">Ante (chips)</span><strong>{chipText(level.ante)}{level.anteType === 'bb' ? ' BB ante' : level.anteType === 'each' ? ' each' : ''}</strong></div>
-          <div className="fact"><span className="fact-label">Players remaining</span><strong>{remaining} of {run.fieldSize}</strong></div>
-          {field && heroPlacement && <div className="fact"><span className="fact-label">Your seat</span><strong>Table {heroPlacement.table} · Seat {heroPlacement.seat}</strong></div>}
-          {field && <div className="fact"><span className="fact-label">Open tables</span><strong>{field.tables.filter((item) => active.some((player) => item.seats.includes(player.seat))).length}</strong></div>}
-          {field && <div className="fact"><span className="fact-label">Hands at other tables</span><strong>{field.backgroundHands - (settling ? last?.backgroundTables?.length ?? 0 : 0)}</strong></div>}
-          {upcoming && <div className="fact"><span className="fact-label">Blind increase</span><strong>{upcoming}</strong></div>}
-          <div className="fact"><span className="fact-label">Chips in play</span><strong>{chipText(total)}</strong></div>
-          <div className="fact"><span className="fact-label">Average stack</span><strong>{average === null ? '—' : `${Number.isInteger(average) ? '' : '≈'}${chipText(Math.round(average))} chips · ${formatBB(average, level.bb)}`}</strong></div>
-          <div className="fact"><span className="fact-label">Smallest stack</span><strong>{smallest === undefined ? '—' : `${chipText(smallest)} chips · ${formatBB(smallest, level.bb)}`}</strong></div>
+      <section className="panel" aria-label="Tournament status">
+        <div className="status-strip" aria-live="polite">
+          <span><span className="strip-label">Level {run.level}</span><strong>{chipText(level.sb)}/{chipText(level.bb)}{anteText}</strong></span>
+          {upcoming && <span><span className="strip-label">Next</span>{upcoming}</span>}
+          <span><span className="strip-label">Players</span><strong>{remaining} of {run.fieldSize}</strong></span>
+          <span><span className="strip-label">Average</span>{average === null ? '—' : formatBB(average, level.bb)}</span>
+          {field && heroPlacement && heroStanding && <span><span className="strip-label">Your seat</span>Table {heroPlacement.table} · Seat {heroPlacement.seat}</span>}
+          {registration && <span><span className="strip-label">{registrationOpen ? 'Late reg open' : 'Registration closed'}</span>
+            {registrationOpen ? `to level ${registration.cutoff} · ` : ''}{formatDollars(registration.prizePool)} pool · {registration.placesPaid} paid</span>}
         </div>
-        {heroMoved ? <p role="status" className="muted">
-          {heroMoves[0].reason === 'break' ? `Table ${heroMoves[0].fromTable} broke.` : 'Tables balanced.'}{' '}
-          You moved from Table {heroMoves[0].fromTable} · Seat {heroMoves[0].fromSeat} to Table {heroMoved.toTable} · Seat {heroMoved.toSeat}.
-          {hand && replay?.positions[hand.heroSeat] === 'BB' && ' You post the big blind this hand.'}
-        </p> : table?.number !== undefined && last?.tableNumber !== undefined && last.tableNumber !== table.number &&
-          <p role="status" className="muted">Moved from Table {last.tableNumber} to Table {table.number}.</p>}
+        <details className="compact-details">
+          <summary>Event details</summary>
+          <div className="facts">
+            <div className="fact"><span className="fact-label">Chips in play</span><strong>{chipText(total)}</strong></div>
+            <div className="fact"><span className="fact-label">Average stack</span><strong>{average === null ? '—' : `${Number.isInteger(average) ? '' : '≈'}${chipText(Math.round(average))} chips · ${formatBB(average, level.bb)}`}</strong></div>
+            <div className="fact"><span className="fact-label">Smallest stack</span><strong>{smallest === undefined ? '—' : `${chipText(smallest)} chips · ${formatBB(smallest, level.bb)}`}</strong></div>
+            {field && <div className="fact"><span className="fact-label">Open tables</span><strong>{field.tables.filter((item) => active.some((player) => item.seats.includes(player.seat))).length}</strong></div>}
+            {field && <div className="fact"><span className="fact-label">Hands at other tables</span><strong>{field.backgroundHands - (settling ? last?.backgroundTables?.length ?? 0 : 0)}</strong></div>}
+            {registration && <>
+              <div className="fact"><span className="fact-label">Regular entries</span><strong>{registration.regular}</strong></div>
+              <div className="fact"><span className="fact-label">Late entries</span><strong>{registration.late}</strong></div>
+              <div className="fact"><span className="fact-label">Total entries</span><strong>{registration.entries}</strong></div>
+              <div className="fact"><span className="fact-label">{registrationOpen ? 'Current prize pool' : 'Final prize pool'}</span><strong>{formatDollars(registration.prizePool)}</strong></div>
+              <div className="fact"><span className="fact-label">{registrationOpen ? 'Places paid so far' : 'Places paid'}</span><strong>{registration.placesPaid}</strong></div>
+            </>}
+          </div>
+          {registration && <>
+            <p className="small muted">{registrationOpen ? `Registration closes after level ${registration.cutoff}. Each entry adds ${formatDollars(registration.perEntry)} to the pool.`
+              : 'The entry count and payouts are locked.'}
+              {config.registration?.structure === 'standard' && ` ${PAID_PERCENT}% of entries are paid, rounded up${registrationOpen ? ', so more places pay as the field grows' : ''}.`}</p>
+            <h3 className="small">{registrationOpen ? 'Projected payouts' : 'Final payouts'}</h3>
+            <ol>{registration.payouts.filter((prize) => prize > 0).map((prize, i) => <li key={i}>{formatDollars(prize)}</li>)}</ol>
+          </>}
+        </details>
+      </section>
+      {showNotices && <section className="panel">
+        {moveNotice}
         {finish && <h2>Tournament result · {finishText(finish)}</h2>}
+        {outText && <p>{outText}</p>}
+        {(canEnter || canSimulate || canDealFirst) && registration && <div className="row wrap">
+          {canEnter && <button type="button" className="primary" disabled={busy} onClick={() => void update('enter')}>Register and play · {formatDollars(run.buyIn)}</button>}
+          {canSimulate && <button type="button" disabled={busy} onClick={() => void update('simulate')}>
+            Simulate {registration.batchRounds} {registration.batchRounds === 1 ? 'round' : 'rounds'}
+          </button>}
+          {canDealFirst && <button type="button" className="primary" disabled={busy} onClick={() => void update(null)}>Deal first hand</button>}
+        </div>}
+        {canDealFirst && !registration && <div className="row wrap">
+          <button type="button" className="primary" disabled={busy} onClick={() => void update(null)}>Deal first hand</button>
+        </div>}
         {canPlayOut && <div className="row wrap">
           <p>{remaining} {remaining === 1 ? 'player is' : 'players are'} still in{registrationOpen ? ' and registration is open' : ''}. Play out the rest of the field to settle every place and prize.</p>
           <button type="button" disabled={busy} onClick={() => void update('playout')}>{busy ? 'Playing out…' : 'Play out the rest of the field'}</button>
@@ -432,31 +522,6 @@ function RunningTournament({ id }: { id: string }) {
         {winner && <p role="status">Player {winner.seat} · {OPPONENT_LABEL[winner.type]} won the tournament{winner.finish!.prize > 0 ? ` and ${formatDollars(winner.finish!.prize)}` : ''}.</p>}
         {error && <div className="row wrap"><span className="field-error" role="alert">{error}</span>
           <button type="button" disabled={busy} onClick={() => void refresh()}>Reload tournament</button></div>}
-      </section>
-      {registration && <section className="panel">
-        <h2>{registrationOpen ? 'Late registration open' : 'Registration closed'}</h2>
-        <div className="facts" aria-live="polite">
-          <div className="fact"><span className="fact-label">Regular entries</span><strong>{registration.regular}</strong></div>
-          <div className="fact"><span className="fact-label">Late entries</span><strong>{registration.late}</strong></div>
-          <div className="fact"><span className="fact-label">Total entries</span><strong>{registration.entries}</strong></div>
-          <div className="fact"><span className="fact-label">{registrationOpen ? 'Current prize pool' : 'Final prize pool'}</span><strong>{formatDollars(registration.prizePool)}</strong></div>
-          <div className="fact"><span className="fact-label">{registrationOpen ? 'Places paid so far' : 'Places paid'}</span><strong>{registration.placesPaid}</strong></div>
-        </div>
-        <p className="small muted">{registrationOpen ? `Registration closes after level ${registration.cutoff}. Each entry adds ${formatDollars(registration.perEntry)} to the pool.`
-          : 'The entry count and payouts are locked.'}
-          {config.registration?.structure === 'standard' && ` ${PAID_PERCENT}% of entries are paid, rounded up${registrationOpen ? ', so more places pay as the field grows' : ''}.`}</p>
-        {run.entryStatus === 'eliminated' && <p>You’re out. Simulate the remaining registration rounds to confirm your finish and prize, or play out the rest of the field.</p>}
-        {run.entryStatus === 'missed' && <p>You didn’t enter this tournament.</p>}
-        <div className="row wrap">
-          {watching && registrationOpen && <button type="button" className="primary" disabled={busy} onClick={() => void update('enter')}>Register and play · {formatDollars(run.buyIn)}</button>}
-          {canSimulate && <button type="button" disabled={busy} onClick={() => void update('simulate')}>
-            Simulate {registration.batchRounds} {registration.batchRounds === 1 ? 'round' : 'rounds'}
-          </button>}
-          {!hand && canDeal && <button type="button" className="primary" disabled={busy} onClick={() => void update(null)}>Deal first hand</button>}
-        </div>
-        <details><summary>{registrationOpen ? 'Projected payouts' : 'Final payouts'}</summary>
-          <ol>{registration.payouts.filter((prize) => prize > 0).map((prize, i) => <li key={i}>{formatDollars(prize)}</li>)}</ol>
-        </details>
       </section>}
       {finish && <TournamentReviewPanel id={id} />}
       {!hand && leaderboard}
@@ -496,8 +561,8 @@ function RunningTournament({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {!!history.length && <section className="panel">
-        <h2>Tournament hands</h2>
+      {!!history.length && <details className="panel">
+        <summary>Tournament hands <span className="muted">· {history.length}</span></summary>
         <table className="library">
           <thead><tr><th>Replay</th>{field && <th>Table</th>}<th>Level</th><th>Your net (chips)</th><th>Eliminated</th>{field && <th>Moves before hand</th>}</tr></thead>
           <tbody>{[...history].reverse().map((entry) => <tr key={entry.id}>
@@ -511,7 +576,7 @@ function RunningTournament({ id }: { id: string }) {
               </li>)}</ul></details> : '—'}</td>}
           </tr>)}</tbody>
         </table>
-      </section>}
+      </details>}
     </div>
   );
 }
