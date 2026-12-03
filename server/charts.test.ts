@@ -127,7 +127,7 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(18);
+    expect(store.schemaVersion()).toBe(20);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
     expect(charts).toHaveLength(879);
@@ -159,7 +159,7 @@ describe('charts and drills in the store', () => {
 
     const upgraded = new Store(file);
     try {
-      expect(upgraded.schemaVersion()).toBe(18);
+      expect(upgraded.schemaVersion()).toBe(20);
       expect(upgraded.getChart(btn.chart.id)?.chart.frequencies.AA).toEqual({ 'raise:200': 50, 'raise:1000': 50 });
       expect(upgraded.getChart(btn.chart.id, btn.revision)).toEqual(btn);
       expect(upgraded.getAttempt('historical-fold')).toMatchObject({ chartRevision: 1,
@@ -206,7 +206,7 @@ describe('charts and drills in the store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(18);
+    expect(store.schemaVersion()).toBe(20);
     expect(store.getChart('starter-hu-tournament-20-vs-limp')).toBeNull();
     expect(store.getChart(custom.chart.id)).toEqual(custom);
     expect(store.getChart(seven.chart.id)).toBeNull();

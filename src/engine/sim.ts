@@ -9,11 +9,11 @@ import { actionForChartOption, classFrequencies, matchChart, rangeOptionForActio
 import { preflopContext } from './decisions.ts';
 import { buildDrillHand, seededRandom } from './drill.ts';
 import { BUILT_IN_PRESETS, newHand } from './hand.ts';
-import { profileActionFrequencies, profileDecider, preflopChoice, preflopSituation, type DecisionMaker, type OpponentView, type ProfileRevision, type ViewAction } from './opponents.ts';
+import { profileActionFrequencies, profileDecider, preflopChoice, preflopSituation, studyChartShare, type DecisionMaker, type OpponentView, type ProfileRevision, type ViewAction } from './opponents.ts';
 import { positionNames } from './positions.ts';
 import { cardsToClass, classCombos, ALL_CLASSES, type HandClass } from './range.ts';
 import { checkAction, legalOptions, potTotal, replayHand, type LegalOptions, type Replay, type TableState } from './replay.ts';
-import { OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType,
+import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType,
   type RandomOpponentChoice, type SeatSetup, type SimulationStart, type Street, type Units } from './types.ts';
 
 export interface SimConfig {
@@ -253,6 +253,12 @@ function preflopChartDecision(sim: Simulation, rep: Replay, view: OpponentView, 
   return null;
 }
 
+/** Whether this decision follows a matching study chart. A separate stream keeps the deal and other choices unchanged. */
+function followsStudyChart(profile: ProfileRevision['profile'], seed: number, actionIndex: number): boolean {
+  const share = studyChartShare(profile.assumptions);
+  return share >= 100 || (share > 0 && seededRandom(stepSeed(stepSeed(seed, actionIndex), -5))() * 100 < share);
+}
+
 /** Reveals board cards and lets opponents act until the hero must decide or the hand ends. */
 export function advance(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>, deciders: Partial<Record<OpponentType, DecisionMaker>> = {}): SimStatus {
   return advanceSimulation(sim, profiles, deciders, true);
@@ -289,7 +295,8 @@ function advanceSimulation(sim: Simulation, profiles: Record<OpponentType, Profi
     const type = hand.seats.find((s) => s.seat === next.seat)!.type;
     const view = opponentView(hand, rep, next.seat);
     const random = seededRandom(stepSeed(origin.seed, hand.actions.length));
-    const chartDecision = deciders[type] ? null : preflopChartDecision(sim, rep, view, random);
+    const chartDecision = deciders[type] || !followsStudyChart(profiles[type].profile, origin.seed, hand.actions.length)
+      ? null : preflopChartDecision(sim, rep, view, random);
     const decide = deciders[type] ?? profileDecider(profiles[type].profile);
     let action = chartDecision?.action ?? decide(view, random);
     if (action.seat !== next.seat || checkAction(rep.final!, next, action, String)) {
@@ -370,7 +377,8 @@ export function randomDealConfig(c: Pick<Common, 'id' | 'seed' | 'profiles'> & {
   const types: Record<string, OpponentType> = {};
   if (c.opponents === 'mixed') {
     for (let seat = 1; seat <= tableSize; seat++) {
-      if (seat !== heroSeat) types[seat] = OPPONENT_TYPES[integer(0, OPPONENT_TYPES.length - 1)];
+      // Random tables keep the original three types, so each saved seed still deals the same table.
+      if (seat !== heroSeat) types[seat] = CLASSIC_OPPONENT_TYPES[integer(0, CLASSIC_OPPONENT_TYPES.length - 1)];
     }
   }
   const defaultType = c.opponents === 'mixed' ? 'unknown' : c.opponents;
@@ -424,4 +432,4 @@ export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex
   };
 }
 
-export const OPPONENT_LABEL: Record<OpponentType, string> = { regular: 'Regular', unknown: 'Unknown', rookie: 'Rookie' };
+export const OPPONENT_LABEL: Record<OpponentType, string> = { regular: 'Regular', unknown: 'Unknown', rookie: 'Rookie', maniac: 'Maniac' };

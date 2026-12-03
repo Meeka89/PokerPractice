@@ -80,8 +80,10 @@ export interface Preset {
 }
 
 /** How the player reads an opponent. "unknown" when there is no read. */
-export type OpponentType = 'regular' | 'unknown' | 'rookie';
-export const OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie'];
+export type OpponentType = 'regular' | 'unknown' | 'rookie' | 'maniac';
+export const OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie', 'maniac'];
+/** The original three types. Even random draws saved before the maniac type keep using them, so their seeds deal the same players. */
+export const CLASSIC_OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie'];
 
 export interface SeatSetup {
   /** Seat number 1..tableSize, clockwise. */

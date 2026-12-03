@@ -9,7 +9,7 @@ import {
   advanceRegistration, newTournamentRegistration, registerTournamentHero, registrationPayouts, registrationSnapshot, standardPayouts, type TournamentRegistration,
 } from './tournamentRegistration.ts';
 import { prepareTournamentTables, seatTournamentField, tableDeal, TABLE_CAPACITY, type TournamentMove, type TournamentTable } from './tournamentTables.ts';
-import { OPPONENT_TYPES, type Blinds, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from './types.ts';
+import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Blinds, type HandAction, type HandRecord, type OpponentType, type RandomOpponentChoice } from './types.ts';
 
 export interface TournamentLevel extends Blinds {
   hands: number;
@@ -23,6 +23,8 @@ export interface TournamentConfig {
   payouts: number[];
   levels: TournamentLevel[];
   opponents: RandomOpponentChoice;
+  /** With 'mixed' opponents: 'buy-in' draws each type with the shares in fieldMix. Older events draw them evenly. */
+  opponentMix?: 'buy-in';
   randomizeStacks?: true;
   registration?: {
     /** Fewest late opponents. With lateEntriesMax, the count is drawn once from the range when the event starts. */
@@ -90,6 +92,39 @@ export function presetLevels(preset: StructurePreset): TournamentLevel[] {
   return BLIND_LADDER.map((bb) => ({ sb: bb / 2, bb, ante: bb, anteType: 'bb' as const, hands: handsPerLevel }));
 }
 
+/**
+ * Estimated share of each opponent type by buy-in in cents. Anchors are set a little tougher than a typical player
+ * pool: recreational players (passive rookies and a few maniacs) dominate the smallest buy-ins, and regulars grow on
+ * a log scale with the stakes.
+ */
+const MIX_ANCHORS: { buyIn: number; mix: Record<OpponentType, number> }[] = [
+  { buyIn: 100, mix: { rookie: 40, maniac: 8, unknown: 32, regular: 20 } },
+  { buyIn: 1000, mix: { rookie: 31, maniac: 6, unknown: 33, regular: 30 } },
+  { buyIn: 10000, mix: { rookie: 22, maniac: 4, unknown: 34, regular: 40 } },
+  { buyIn: 100000, mix: { rookie: 13, maniac: 2, unknown: 30, regular: 55 } },
+  { buyIn: 1000000, mix: { rookie: 4, maniac: 1, unknown: 25, regular: 70 } },
+];
+
+/** Whole-percent shares of each opponent type for a buy-in, summing to 100. Unknowns take the rounding remainder. */
+export function fieldMix(buyIn: number): Record<OpponentType, number> {
+  const upper = MIX_ANCHORS.findIndex((anchor) => anchor.buyIn >= buyIn);
+  if (upper <= 0) return { ...MIX_ANCHORS[upper < 0 ? MIX_ANCHORS.length - 1 : 0].mix };
+  const low = MIX_ANCHORS[upper - 1], high = MIX_ANCHORS[upper];
+  const t = Math.log(buyIn / low.buyIn) / Math.log(high.buyIn / low.buyIn);
+  const share = (type: OpponentType) => Math.round(low.mix[type] + t * (high.mix[type] - low.mix[type]));
+  const rookie = share('rookie'), maniac = share('maniac'), regular = share('regular');
+  return { regular, unknown: 100 - rookie - maniac - regular, rookie, maniac };
+}
+
+function drawOpponent(config: TournamentConfig, random: () => number): OpponentType {
+  if (config.opponents !== 'mixed') return config.opponents;
+  if (config.opponentMix !== 'buy-in') return CLASSIC_OPPONENT_TYPES[Math.floor(random() * CLASSIC_OPPONENT_TYPES.length)];
+  const mix = fieldMix(config.buyIn);
+  let roll = random() * 100;
+  for (const type of OPPONENT_TYPES) if ((roll -= mix[type]) < 0) return type;
+  return OPPONENT_TYPES.at(-1)!;
+}
+
 export type TournamentProfiles = Record<OpponentType, ProfileRevision>;
 
 interface Finish {
@@ -135,7 +170,8 @@ export interface Tournament {
   /** Dealt layout when the configured stacks were used as a chip budget. */
   startingStacks?: number[];
   players: Player[];
-  profiles: Record<OpponentType, number>;
+  /** Profile revisions pinned at the start. Events saved before the maniac type have no maniac entry. */
+  profiles: Partial<Record<OpponentType, number>>;
   current: DealtHand | null;
   history: CompletedHand[];
   field?: { tables: TournamentTable[]; backgroundHands: number };
@@ -177,7 +213,7 @@ const object = (value: unknown): value is Record<string, unknown> =>
 
 export function tournamentConfigProblem(value: unknown): string | null {
   if (!object(value)) return 'Enter tournament settings.';
-  const { name, buyIn, stacks, payouts, levels, opponents, randomizeStacks, format, registration } = value;
+  const { name, buyIn, stacks, payouts, levels, opponents, opponentMix, randomizeStacks, format, registration } = value;
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !amount(buyIn)) return 'Enter a name and a valid buy-in.';
   if (format !== undefined && format !== 'hyper' && format !== 'other') return 'Choose a supported tournament format.';
   if (!Array.isArray(stacks) || stacks.length < 2 || stacks.length > MAX_FIELD || !stacks.every((stack) => amount(stack, 1))) {
@@ -202,6 +238,7 @@ export function tournamentConfigProblem(value: unknown): string | null {
     previous = level.bb;
   }
   if (opponents !== 'mixed' && !OPPONENT_TYPES.includes(opponents as OpponentType)) return 'Choose an opponent type.';
+  if (opponentMix !== undefined && opponentMix !== 'buy-in') return 'Choose a supported opponent mix.';
   if (registration !== undefined) {
     if (!object(registration) || stacks.length < 3) return 'Registration needs at least three players at the start.';
     const { lateEntries, lateEntriesMax, lateLevels, lateStack, fee, entry, structure } = registration;
@@ -264,10 +301,9 @@ export function newTournament(id: string, seed: number, config: TournamentConfig
     ...(startingStacks ? { startingStacks } : {}),
     players: (startingStacks ?? config.stacks).map((stack, index) => ({
       seat: index + 1, stack: index === 0 && waitForHero ? 0 : stack, finish: null,
-      type: index === 0 ? 'unknown' : config.opponents === 'mixed'
-        ? OPPONENT_TYPES[Math.floor(random() * OPPONENT_TYPES.length)] : config.opponents,
+      type: index === 0 ? 'unknown' : drawOpponent(config, random),
     })),
-    profiles: { unknown: profiles.unknown.revision, regular: profiles.regular.revision, rookie: profiles.rookie.revision },
+    profiles: Object.fromEntries(OPPONENT_TYPES.map((type) => [type, profiles[type].revision])) as Tournament['profiles'],
     current: null,
     history: [],
     // Late registration can grow any field past one table, so it always uses table seating.
@@ -414,10 +450,8 @@ function admitPlayers(tournament: Tournament, count: number, hero = false) {
   }
   for (let i = 0; i < count; i++) {
     const seat = tournament.players.length + 1;
-    const { opponents, registration } = tournament.config;
     const random = seededRandom(stepSeed(tournament.seed, -1000 - seat));
-    tournament.players.push({ seat, stack: registration!.lateStack, finish: null,
-      type: opponents === 'mixed' ? OPPONENT_TYPES[Math.floor(random() * OPPONENT_TYPES.length)] : opponents });
+    tournament.players.push({ seat, stack: tournament.config.registration!.lateStack, finish: null, type: drawOpponent(tournament.config, random) });
   }
 }
 

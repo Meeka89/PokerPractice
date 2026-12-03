@@ -38,9 +38,9 @@ import {
 import type { TournamentBankrollSettings } from '../src/engine/tournamentBankroll.ts';
 import { exportTournamentHandsForReview } from '../src/engine/handExport.ts';
 import { reviewTournamentHands, type TournamentHandSelection, type TournamentReviewHand } from '../src/engine/tournamentReview.ts';
-import { defaultProfiles, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
+import { defaultProfiles, STUDY_CHART_DEFAULTS, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
 import { OPPONENT_LABEL } from '../src/engine/sim.ts';
-import { OPPONENT_TYPES } from '../src/engine/types.ts';
+import { OPPONENT_TYPES, type OpponentType } from '../src/engine/types.ts';
 import type { DrillAttempt, DrillCount, DrillProgress, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
 
 export class ConflictError extends Error {}
@@ -266,6 +266,30 @@ const MIGRATIONS: Migration[] = [
       db.prepare('INSERT INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
         .run(row.id, revision, now, 'Contextual bets and calls', data);
     }
+  },
+  // 19: only regulars always follow the study charts preflop; earlier revisions keep following them every time.
+  (db) => {
+    const rows = db.prepare('SELECT id, revision, data FROM opponent_profiles').all() as { id: OpponentType; revision: number; data: string }[];
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const profile = JSON.parse(row.data) as OpponentProfile;
+      const share = STUDY_CHART_DEFAULTS[row.id];
+      if (share === undefined || profile.assumptions.studyChartPct !== undefined) continue;
+      const data = JSON.stringify({ ...profile, assumptions: { ...profile.assumptions, studyChartPct: share }, updatedAt: now });
+      const revision = row.revision + 1;
+      db.prepare('UPDATE opponent_profiles SET revision = ?, updated_at = ?, data = ? WHERE id = ?').run(revision, now, data, row.id);
+      db.prepare('INSERT INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
+        .run(row.id, revision, now, `Follows the study charts in ${share}% of preflop spots`, data);
+    }
+  },
+  // 20: add the maniac, a loose-aggressive recreational type.
+  (db) => {
+    const now = new Date().toISOString();
+    const maniac = defaultProfiles(now).find((profile) => profile.id === 'maniac')!;
+    const data = JSON.stringify(maniac);
+    db.prepare('INSERT OR IGNORE INTO opponent_profiles (id, revision, updated_at, data) VALUES (?,1,?,?)').run(maniac.id, now, data);
+    db.prepare('INSERT OR IGNORE INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,1,?,?,?)')
+      .run(maniac.id, now, 'Default assumptions', data);
   },
 ];
 

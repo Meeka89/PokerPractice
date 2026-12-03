@@ -94,7 +94,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(18);
+    expect(store.schemaVersion()).toBe(20);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);
@@ -117,13 +117,49 @@ describe('Store', () => {
     const data = JSON.stringify(profile);
     store.db.prepare('UPDATE opponent_profiles SET data = ? WHERE id = ?').run(data, 'rookie');
     store.db.prepare('UPDATE opponent_profile_revisions SET data = ? WHERE profile_id = ? AND revision = 1').run(data, 'rookie');
-    store.db.prepare('DELETE FROM schema_migrations WHERE version = 18').run();
+    store.db.prepare('DELETE FROM schema_migrations WHERE version >= 18').run();
     store.close();
     const reopened = new Store(file);
     try {
       expect(reopened.getProfile('rookie')).toMatchObject({ revision: 2, profile: { policyVersion: 2, assumptions: { limpPct: 28 } } });
       expect(reopened.getProfile('rookie', 1)?.profile).toEqual(JSON.parse(data));
       expect(reopened.getProfile('regular')?.revision).toBe(1);
+    } finally { reopened.close(); }
+  });
+
+  it('adds the study-chart share to saved profiles and keeps the earlier revisions following the charts', () => {
+    const file = tempFile();
+    const store = new Store(file);
+    for (const type of ['regular', 'unknown', 'rookie'] as const) {
+      const { profile } = store.getProfile(type)!;
+      const { studyChartPct: _, ...assumptions } = profile.assumptions;
+      const data = JSON.stringify({ ...profile, assumptions });
+      store.db.prepare('UPDATE opponent_profiles SET data = ? WHERE id = ?').run(data, type);
+      store.db.prepare('UPDATE opponent_profile_revisions SET data = ? WHERE profile_id = ? AND revision = 1').run(data, type);
+    }
+    store.db.prepare('DELETE FROM schema_migrations WHERE version >= 19').run();
+    store.close();
+    const reopened = new Store(file);
+    try {
+      expect(['regular', 'unknown', 'rookie'].map((type) => {
+        const current = reopened.getProfile(type)!;
+        return [type, current.revision, current.profile.assumptions.studyChartPct, reopened.getProfile(type, 1)!.profile.assumptions.studyChartPct];
+      })).toEqual([['regular', 2, 100, undefined], ['unknown', 2, 50, undefined], ['rookie', 2, 0, undefined]]);
+      expect(reopened.profileRevisions('rookie')[0].note).toBe('Follows the study charts in 0% of preflop spots');
+    } finally { reopened.close(); }
+  });
+
+  it('adds the maniac to a database saved with three opponent types and leaves the others alone', () => {
+    const file = tempFile();
+    const store = new Store(file);
+    store.db.exec(`DELETE FROM opponent_profile_revisions WHERE profile_id = 'maniac'; DELETE FROM opponent_profiles WHERE id = 'maniac';
+      DELETE FROM schema_migrations WHERE version = 20;`);
+    expect(store.listProfiles().map((p) => p.profile.id)).toEqual(['regular', 'unknown', 'rookie']);
+    store.close();
+    const reopened = new Store(file);
+    try {
+      expect(reopened.listProfiles().map((p) => [p.profile.id, p.revision])).toEqual([['regular', 1], ['unknown', 1], ['rookie', 1], ['maniac', 1]]);
+      expect(reopened.getProfile('maniac')?.profile.assumptions).toMatchObject({ threeBetPct: 22, studyChartPct: 0 });
     } finally { reopened.close(); }
   });
 });

@@ -4,7 +4,7 @@ import { replayHand } from '../engine/replay.ts';
 import { outcomeSummary } from '../engine/showdown.ts';
 import { OPPONENT_LABEL } from '../engine/sim.ts';
 import {
-  MAX_FIELD, presetLevels, STRUCTURE_PRESETS, tournamentConfigProblem, type StructurePreset, type TournamentConfig, type TournamentSummary, type TournamentView,
+  fieldMix, MAX_FIELD, presetLevels, STRUCTURE_PRESETS, tournamentConfigProblem, type StructurePreset, type TournamentConfig, type TournamentSummary, type TournamentView,
 } from '../engine/tournament.ts';
 import { PAID_PERCENT, paidPlaces, standardPayouts } from '../engine/tournamentRegistration.ts';
 import { physicalSeatNumbers, TABLE_CAPACITY } from '../engine/tournamentTables.ts';
@@ -45,6 +45,14 @@ function defaultDraft(preset: StructurePreset = 'regular') {
   };
 }
 type Draft = ReturnType<typeof defaultDraft>;
+
+/** Expected field make-up for the buy-in. Each opponent is drawn independently, so a table can differ. */
+function MixSummary({ buyIn }: { buyIn: number }) {
+  if (!Number.isSafeInteger(buyIn) || buyIn <= 0) return null;
+  const mix = fieldMix(buyIn);
+  return <p className="small muted">At {formatDollars(buyIn)}, opponents are drawn as about {mix.rookie}% rookies, {mix.maniac}% maniacs, {mix.unknown}% unknowns and {mix.regular}% regulars.
+    Higher buy-ins draw more regulars. Regulars follow the study charts before the flop, unknowns half the time, and rookies and maniacs play their own ranges.</p>;
+}
 
 /** Payouts follow the final field. Shows the opening field and, with late registration, the fewest and most entries. */
 function StandardPayoutPreview({ draft }: { draft: Draft }) {
@@ -148,7 +156,7 @@ function TournamentLobby() {
     // A fixed field pays the standard structure for its size. With registration, payouts follow the final field.
     const standard = standardPayouts(players, players * buyIn);
     const config: TournamentConfig = {
-      name: draft.name.trim(), buyIn, opponents: draft.opponents,
+      name: draft.name.trim(), buyIn, opponents: draft.opponents, ...(draft.opponents === 'mixed' ? { opponentMix: 'buy-in' } : {}),
       stacks: Array<number>(players).fill(stack), payouts: Array.from({ length: players }, (_, i) => standard[i] ?? 0),
       ...(STRUCTURE_PRESETS[draft.preset].format === 'hyper' ? {} : { format: 'other' }),
       ...(randomizeStacks ? { randomizeStacks: true } : {}),
@@ -223,10 +231,11 @@ function TournamentLobby() {
             <label>Starting stack (chips)<input inputMode="numeric" value={draft.stack} disabled={busy} onChange={(e) => setDraft({ ...draft, stack: e.target.value })} /></label>
             <label>Buy-in ($)<input inputMode="decimal" value={draft.buyIn} disabled={busy} onChange={(e) => setDraft({ ...draft, buyIn: e.target.value })} /></label>
             <label>Opponents<select value={draft.opponents} disabled={busy} onChange={(e) => setDraft({ ...draft, opponents: e.target.value as TournamentConfig['opponents'] })}>
-              <option value="mixed">Random mix</option>
+              <option value="mixed">Mix for the buy-in</option>
               {OPPONENT_TYPES.map((type) => <option key={type} value={type}>All {OPPONENT_LABEL[type]}</option>)}
             </select></label>
           </div>
+          {draft.opponents === 'mixed' && <MixSummary buyIn={cents(draft.buyIn)} />}
           <FieldSummary draft={draft} />
         </section>
         <section className="panel">

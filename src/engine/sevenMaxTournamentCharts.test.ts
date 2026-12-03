@@ -195,3 +195,49 @@ describe('deep seven-handed tournament charts', () => {
     }
   });
 });
+
+describe('study-chart share by opponent type', () => {
+  /** Share of opponents' preflop decisions that came from a chart across seeded 7-max deals with the hero in the BB. */
+  function chartShare(type: OpponentType, raiseRate?: { value: number }) {
+    let decisions = 0, charted = 0, raises = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const config = freshDealConfig({ id: `share-${type}-${seed}`, seed, profiles, defaultType: type,
+        settings: { ...BUILT_IN_PRESETS[1].settings, tableSize: 7 }, heroPosition: 'BB', stack: 2500 });
+      const sim = createSimulation({ ...config, preflopCharts: refs });
+      advance(sim, profiles);
+      const origin = sim.hand.origin;
+      if (origin.kind !== 'simulated') throw new Error('Expected a simulated hand');
+      const theirs = sim.hand.actions.filter((action) => action.seat !== config.heroSeat);
+      decisions += theirs.length;
+      raises += theirs.filter((action) => action.type === 'raise').length;
+      charted += origin.opponentChartActions?.length ?? 0;
+    }
+    if (raiseRate) raiseRate.value = raises / decisions;
+    return charted / decisions;
+  }
+
+  it('makes the maniac raise far more often than the rookie without using the charts', () => {
+    const maniac = { value: 0 }, rookie = { value: 0 };
+    expect(chartShare('maniac', maniac)).toBe(0);
+    chartShare('rookie', rookie);
+    expect(maniac.value).toBeGreaterThan(1.5 * rookie.value);
+  });
+
+  it('lets regulars follow the charts, unknowns part of the time, and rookies play their own ranges', () => {
+    const [regular, unknown, rookie] = (['regular', 'unknown', 'rookie'] as const).map((type) => chartShare(type));
+    expect(regular).toBeGreaterThan(0.9);
+    expect(unknown).toBeGreaterThan(0.25);
+    expect(unknown).toBeLessThan(0.75);
+    expect(rookie).toBe(0);
+  });
+
+  it('keeps older profile revisions without a share following the charts every time', () => {
+    const legacy = structuredClone(profiles);
+    delete legacy.rookie.profile.assumptions.studyChartPct;
+    const config = freshDealConfig({ id: 'legacy-rookie', seed: 3, profiles: legacy, defaultType: 'rookie',
+      settings: { ...BUILT_IN_PRESETS[1].settings, tableSize: 7 }, heroPosition: 'BB', stack: 2500 });
+    const sim = createSimulation({ ...config, preflopCharts: refs });
+    advance(sim, legacy);
+    expect(sim.hand.origin).toMatchObject({ opponentChartActions: expect.arrayContaining([expect.objectContaining({ chartRevision: 1 })]) });
+  });
+});

@@ -4,7 +4,7 @@ import { defaultProfiles } from './opponents.ts';
 import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
-import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, MAX_FIELD, MTT_DEFAULTS, newTournament, presetLevels,
+import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, fieldMix, MAX_FIELD, MTT_DEFAULTS, newTournament, presetLevels,
   simulateRegistrationRounds, STRUCTURE_PRESETS, tournamentConfigProblem, tournamentView, type StructurePreset, type Tournament, type TournamentProfiles } from './tournament.ts';
 import { standardPayouts } from './tournamentRegistration.ts';
 import { physicalSeatNumbers, prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
@@ -469,5 +469,54 @@ describe('structure presets, field sizes and late-entry ranges', () => {
     const final = tournamentView(event, 1).registration!;
     if (final.phase === 'closed') expect(final.entries).toBe(11);
     expect(tables).toBe(2);
+  });
+});
+
+describe('opponent mix by buy-in', () => {
+  it('draws more regulars as the buy-in grows and keeps whole shares', () => {
+    expect(fieldMix(200)).toEqual({ rookie: 37, maniac: 7, unknown: 33, regular: 23 });
+    expect(fieldMix(50)).toEqual({ rookie: 40, maniac: 8, unknown: 32, regular: 20 });
+    expect(fieldMix(100000)).toEqual({ rookie: 13, maniac: 2, unknown: 30, regular: 55 });
+    expect(fieldMix(5_000_000)).toEqual({ rookie: 4, maniac: 1, unknown: 25, regular: 70 });
+    let previous = -1;
+    for (const buyIn of [100, 200, 500, 1000, 5000, 10000, 50000, 100000, 1000000]) {
+      const mix = fieldMix(buyIn);
+      expect(mix.rookie + mix.maniac + mix.unknown + mix.regular).toBe(100);
+      expect(mix.regular).toBeGreaterThanOrEqual(previous);
+      previous = mix.regular;
+    }
+  });
+
+  it('seats a field that follows the mix for its buy-in, including late entrants', () => {
+    const count = (buyIn: number) => {
+      const types = { regular: 0, unknown: 0, rookie: 0, maniac: 0 };
+      for (let seed = 1; seed <= 10; seed++) {
+        const event = newTournament(`mix-${buyIn}-${seed}`, seed, {
+          ...MTT_DEFAULTS, buyIn, opponentMix: 'buy-in', stacks: Array<number>(60).fill(5000),
+          payouts: Array.from({ length: 60 }, (_, i) => standardPayouts(60, 60 * buyIn)[i] ?? 0),
+        }, profiles);
+        for (const player of event.players.slice(1)) types[player.type]++;
+      }
+      return types;
+    };
+    const micro = count(200), high = count(100000);
+    expect(micro.rookie).toBeGreaterThan(micro.regular * 1.2);
+    expect(micro.maniac).toBeGreaterThan(high.maniac);
+    expect(micro.maniac).toBeGreaterThan(0);
+    expect(high.regular).toBeGreaterThan(high.rookie * 2.5);
+    expect(tournamentConfigProblem({ ...MTT_DEFAULTS, opponentMix: 'sharks' })).toBe('Choose a supported opponent mix.');
+
+    // The hero watches while 60 late opponents arrive at a $1,000 buy-in: they are drawn from the same mix.
+    const late = newTournament('mix-late', 5, { ...liveConfig, buyIn: 100000, opponentMix: 'buy-in',
+      registration: { ...liveConfig.registration, entry: 'late', lateEntries: 60 } }, profiles);
+    while (tournamentView(late, 1).registration!.phase === 'late') simulateRegistrationRounds(late, profiles, []);
+    const arrivals = late.players.slice(21);
+    expect(arrivals).toHaveLength(60);
+    expect(arrivals.filter((player) => player.type === 'regular').length).toBeGreaterThan(2 * arrivals.filter((player) => player.type === 'rookie').length);
+  });
+
+  it('keeps the even draw for events saved without a buy-in mix', () => {
+    const types = newTournament('legacy-mix', 8, MTT_DEFAULTS, profiles).players.slice(1).map((player) => player.type);
+    expect(new Set(types)).toEqual(new Set(['regular', 'unknown', 'rookie']));
   });
 });
