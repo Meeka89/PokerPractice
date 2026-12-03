@@ -176,6 +176,8 @@ export interface Tournament {
   history: CompletedHand[];
   field?: { tables: TournamentTable[]; backgroundHands: number };
   registration?: { state: TournamentRegistration; roundsPlayed: number };
+  /** Rounds the remaining field played after the hero was out. Events with registration count rounds there instead. */
+  playedOut?: number;
 }
 
 export interface TournamentSummary {
@@ -327,7 +329,8 @@ function currentDone(tournament: Tournament): boolean {
   return !!tournament.current && tournament.current.sim.hand.id === tournament.history.at(-1)?.id;
 }
 
-const roundsPlayed = (tournament: Tournament) => tournament.registration?.roundsPlayed ?? tournament.history.length;
+const roundsPlayed = (tournament: Tournament) =>
+  tournament.registration?.roundsPlayed ?? tournament.history.length + (tournament.playedOut ?? 0);
 
 function tournamentRegistrationView(tournament: Tournament): TournamentView['registration'] {
   const state = tournament.registration?.state;
@@ -353,7 +356,9 @@ export function tournamentSummary(tournament: Tournament): TournamentSummary {
   return {
     id, createdAt, name: config.name, buyIn: config.buyIn, fieldSize: snapshot?.entries ?? players.length, randomized: config.randomizeStacks === true,
     remaining: players.filter((player) => player.stack > 0).length,
-    level: (current?.level ?? levelAt(config, roundsPlayed(tournament)).index) + 1, completed: history.length,
+    // Once the field is played out, show the level its last round was played at.
+    level: (tournament.playedOut ? levelAt(config, roundsPlayed(tournament) - 1).index
+      : current?.level ?? levelAt(config, roundsPlayed(tournament)).index) + 1, completed: history.length,
     finish: snapshot?.phase === 'late' ? null : finish,
     ...(entryStatus ? { entryStatus } : {}),
   };
@@ -387,13 +392,18 @@ export function tournamentView(tournament: Tournament, revision: number): Tourna
   };
 }
 
-function buttonFor(tournament: Tournament, lineup: number[]): number {
-  const previous = tournament.current;
+/** Where the button and big blind were on a single table's last deal. */
+interface ButtonState { lineup: number[]; buttonSeat: number; tableSize: number }
+
+const lastDeal = (current: DealtHand | null): ButtonState | null => current &&
+  { lineup: current.lineup, buttonSeat: current.sim.hand.buttonSeat, tableSize: current.sim.hand.settings.tableSize };
+
+function buttonFor(tournament: Tournament, lineup: number[], previous = lastDeal(tournament.current)): number {
   if (!previous) return 1 + Math.floor(seededRandom(stepSeed(tournament.seed, -1))() * lineup.length);
-  const { buttonSeat, settings } = previous.sim.hand;
+  const { buttonSeat, tableSize } = previous;
   const next = (after: number) => lineup.find((seat) => seat > after) ?? lineup[0];
   if (lineup.length === 2) {
-    const previousBB = previous.lineup[bbSeat(buttonSeat, settings.tableSize) - 1];
+    const previousBB = previous.lineup[bbSeat(buttonSeat, tableSize) - 1];
     const nextBB = next(previousBB);
     return lineup[0] === nextBB ? 2 : 1;
   }
@@ -589,6 +599,43 @@ export function simulateRegistrationRounds(tournament: Tournament, profiles: Tou
       break;
     }
     playBackgroundRound(tournament, profiles, charts);
+  }
+}
+
+/** Plays one unattended hand at a single-table event that has no field layout. */
+function playSingleTableRound(tournament: Tournament, profiles: TournamentProfiles, charts: ChartRevision[], previous: ButtonState | null): ButtonState {
+  const round = roundsPlayed(tournament) + 1;
+  const { index: level } = levelAt(tournament.config, round - 1);
+  const lineup = tournament.players.filter((player) => player.stack > 0).map((player) => player.seat);
+  const buttonSeat = buttonFor(tournament, lineup, previous);
+  const sim = tournamentSimulation(tournament, profiles, charts, lineup, buttonSeat, 1, level, round, tableSeed(tournament, round, 1), 1);
+  const net = playUnattendedHand(sim, profiles).outcome?.net;
+  if (!net) throw new Error('Could not settle the tournament table.');
+  applyRound(tournament, [{ lineup, net }], 0, level);
+  return { lineup, buttonSeat, tableSize: sim.hand.settings.tableSize };
+}
+
+const MAX_PLAY_OUT_ROUNDS = 5000;
+
+/**
+ * After the hero is out, plays the rest of the field with reproducible seeds until one player holds every chip,
+ * passing through any remaining late registration. Every other player's place and prize is then final.
+ */
+export function playOutTournament(tournament: Tournament, profiles: TournamentProfiles, charts: ChartRevision[]) {
+  const hero = tournament.players[HERO - 1];
+  const phase = () => tournamentRegistrationView(tournament)?.phase;
+  if (hero.stack > 0 || (!hero.finish && phase() !== 'closed')) throw new TournamentError('You can play out the field after you’re eliminated.');
+  if (tournament.current && !currentDone(tournament)) throw new TournamentError('Finish your current hand first.');
+  const alive = () => tournament.players.filter((player) => player.stack > 0).length;
+  if (alive() <= 1 && phase() !== 'late') throw new TournamentError('The tournament is already over.');
+  let previous = lastDeal(tournament.current);
+  for (let round = 0; alive() > 1 || phase() === 'late'; round++) {
+    if (round === MAX_PLAY_OUT_ROUNDS) {
+      throw new TournamentError(`The field did not finish within ${MAX_PLAY_OUT_ROUNDS.toLocaleString('en-US')} rounds. Add higher blind levels to end the event.`);
+    }
+    if (tournament.field) playBackgroundRound(tournament, profiles, charts);
+    else previous = playSingleTableRound(tournament, profiles, charts, previous);
+    tournament.playedOut = (tournament.playedOut ?? 0) + 1;
   }
 }
 

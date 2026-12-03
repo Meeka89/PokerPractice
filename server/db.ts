@@ -32,7 +32,7 @@ import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput }
 import { legacyChartReference, reviewsForReplay } from '../src/engine/practiceReview.ts';
 import { randomSeed } from '../src/engine/drill.ts';
 import {
-  actInTournament, dealTournamentHand, enterTournamentLate, newTournament, simulateRegistrationRounds, tournamentSummary, tournamentView,
+  actInTournament, dealTournamentHand, enterTournamentLate, newTournament, playOutTournament, simulateRegistrationRounds, tournamentSummary, tournamentView,
   type Tournament, type TournamentConfig, type TournamentProfiles, type TournamentSummary, type TournamentView,
 } from '../src/engine/tournament.ts';
 import type { TournamentBankrollSettings } from '../src/engine/tournamentBankroll.ts';
@@ -439,7 +439,7 @@ export class Store {
     });
   }
 
-  playTournament(id: string, revision: number, action: HandAction | null | 'enter' | 'simulate'): TournamentView {
+  playTournament(id: string, revision: number, action: HandAction | null | 'enter' | 'simulate' | 'playout'): TournamentView {
     const row = this.loadTournament(id);
     if (!row) throw new NotFoundError('Tournament not found.');
     if (row.revision !== revision) throw new ConflictError('The tournament has moved on. Reload the current decision.');
@@ -448,6 +448,7 @@ export class Store {
     let hand: HandRecord | null = null;
     if (action === 'enter') hand = enterTournamentLate(tournament, profiles, this.listCharts(), randomSeed());
     else if (action === 'simulate') simulateRegistrationRounds(tournament, profiles, this.listCharts());
+    else if (action === 'playout') playOutTournament(tournament, profiles, this.listCharts());
     else if (action === null) hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
     else hand = actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament));
     return this.transaction(() => {

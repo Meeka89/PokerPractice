@@ -311,7 +311,7 @@ function RunningTournament({ id }: { id: string }) {
   const firstStep = hand && hand.id === resumedHand ? (replay?.frames.length ?? 1) - 1 : 0;
   const { frame, step, caughtUp } = useHandPresentation(hand?.id, replay?.frames, firstStep);
 
-  async function update(action: HandAction | null | 'enter' | 'simulate') {
+  async function update(action: HandAction | null | 'enter' | 'simulate' | 'playout') {
     if (!run || playing.current) return null;
     playing.current = true;
     setBusy(true);
@@ -360,6 +360,9 @@ function RunningTournament({ id }: { id: string }) {
   const remaining = active.length;
   const canDeal = !finish && !run.entryStatus && remaining > 1;
   const canSimulate = registrationOpen && !settling && (watching || run.entryStatus === 'eliminated' || (!canDeal && !finish));
+  const heroOut = !!finish || run.entryStatus === 'eliminated' || run.entryStatus === 'missed';
+  const canPlayOut = heroOut && !settling && (remaining > 1 || registrationOpen);
+  const winner = heroOut && !canPlayOut ? players.find((player) => player.seat !== 1 && player.finish?.place === 1) : undefined;
   const placements = new Map(field?.tables.flatMap((item) => item.seats.flatMap((player, slot) =>
     player === null ? [] : [[player, { table: item.number, seat: slot + 1 }] as const])));
   const heroPlacement = placements.get(1);
@@ -422,6 +425,11 @@ function RunningTournament({ id }: { id: string }) {
         </p> : table?.number !== undefined && last?.tableNumber !== undefined && last.tableNumber !== table.number &&
           <p role="status" className="muted">Moved from Table {last.tableNumber} to Table {table.number}.</p>}
         {finish && <h2>Tournament result · {finishText(finish)}</h2>}
+        {canPlayOut && <div className="row wrap">
+          <p>{remaining} {remaining === 1 ? 'player is' : 'players are'} still in{registrationOpen ? ' and registration is open' : ''}. Play out the rest of the field to settle every place and prize.</p>
+          <button type="button" disabled={busy} onClick={() => void update('playout')}>{busy ? 'Playing out…' : 'Play out the rest of the field'}</button>
+        </div>}
+        {winner && <p role="status">Player {winner.seat} · {OPPONENT_LABEL[winner.type]} won the tournament{winner.finish!.prize > 0 ? ` and ${formatDollars(winner.finish!.prize)}` : ''}.</p>}
         {error && <div className="row wrap"><span className="field-error" role="alert">{error}</span>
           <button type="button" disabled={busy} onClick={() => void refresh()}>Reload tournament</button></div>}
       </section>
@@ -437,7 +445,7 @@ function RunningTournament({ id }: { id: string }) {
         <p className="small muted">{registrationOpen ? `Registration closes after level ${registration.cutoff}. Each entry adds ${formatDollars(registration.perEntry)} to the pool.`
           : 'The entry count and payouts are locked.'}
           {config.registration?.structure === 'standard' && ` ${PAID_PERCENT}% of entries are paid, rounded up${registrationOpen ? ', so more places pay as the field grows' : ''}.`}</p>
-        {run.entryStatus === 'eliminated' && <p>You’re out. Simulate the remaining registration rounds to confirm your finish and prize.</p>}
+        {run.entryStatus === 'eliminated' && <p>You’re out. Simulate the remaining registration rounds to confirm your finish and prize, or play out the rest of the field.</p>}
         {run.entryStatus === 'missed' && <p>You didn’t enter this tournament.</p>}
         <div className="row wrap">
           {watching && registrationOpen && <button type="button" className="primary" disabled={busy} onClick={() => void update('enter')}>Register and play · {formatDollars(run.buyIn)}</button>}
