@@ -38,6 +38,11 @@ export interface ProfileAssumptions {
   raisePct: Record<Strength, number>;
   /** Postflop bet size as a percent of the pot. */
   betSizePct: number;
+  /**
+   * Share of preflop decisions that follow a matching study chart instead of the ranges above. Revisions saved
+   * without it followed the chart every time.
+   */
+  studyChartPct?: number;
 }
 
 export interface OpponentProfile {
@@ -58,6 +63,12 @@ export interface ProfileRevision {
   note: string;
 }
 
+/** Regulars play the study charts, typical players half the time, and recreational players their own looser ranges. */
+export const STUDY_CHART_DEFAULTS: Record<OpponentType, number> = { regular: 100, unknown: 50, rookie: 0, maniac: 0 };
+
+/** Share of matching preflop spots in which the profile follows the study chart. */
+export const studyChartShare = (a: ProfileAssumptions) => a.studyChartPct ?? 100;
+
 const byStrength = (monster: number, strong: number, medium: number, draw: number, weak: number): Record<Strength, number> =>
   ({ monster, strong, medium, draw, weak });
 
@@ -68,14 +79,22 @@ export function defaultProfiles(now: string): OpponentProfile[] {
     make('regular', 'Regular', 'A solid, balanced player: tight early, wide late, defends and bluffs in reasonable proportions.', {
       openPct: { early: 15, HJ: 19, CO: 27, BTN: 45, SB: 40 }, limpPct: 0, threeBetPct: 8, callOpenPct: 10, foldToThreeBetPct: 55, fourBetPct: 3,
       cbetPct: 65, betPct: byStrength(85, 75, 35, 50, 20), continuePct: byStrength(100, 95, 60, 55, 10), raisePct: byStrength(45, 15, 0, 10, 3), betSizePct: 60,
+      studyChartPct: STUDY_CHART_DEFAULTS.regular,
     }),
     make('unknown', 'Unknown', 'A typical player from the pool, used when there is no read: a little loose, a little passive.', {
       openPct: { early: 17, HJ: 21, CO: 28, BTN: 40, SB: 35 }, limpPct: 5, threeBetPct: 6, callOpenPct: 15, foldToThreeBetPct: 50, fourBetPct: 2.5,
       cbetPct: 60, betPct: byStrength(80, 65, 30, 40, 15), continuePct: byStrength(100, 95, 65, 60, 15), raisePct: byStrength(35, 10, 0, 8, 2), betSizePct: 55,
+      studyChartPct: STUDY_CHART_DEFAULTS.unknown,
     }),
     make('rookie', 'Rookie', 'A loose recreational player: limps a lot, calls too often, rarely folds a pair and rarely raises without a big hand.', {
       openPct: { early: 22, HJ: 24, CO: 28, BTN: 35, SB: 30 }, limpPct: 20, threeBetPct: 4, callOpenPct: 30, foldToThreeBetPct: 35, fourBetPct: 2,
       cbetPct: 50, betPct: byStrength(70, 60, 40, 30, 15), continuePct: byStrength(100, 98, 85, 80, 35), raisePct: byStrength(20, 5, 0, 3, 2), betSizePct: 50,
+      studyChartPct: STUDY_CHART_DEFAULTS.rookie,
+    }),
+    make('maniac', 'Maniac', 'A loose-aggressive recreational player: raises and re-raises far too wide, stacks off light, and keeps betting without a hand.', {
+      openPct: { early: 40, HJ: 45, CO: 55, BTN: 70, SB: 65 }, limpPct: 5, threeBetPct: 22, callOpenPct: 25, foldToThreeBetPct: 20, fourBetPct: 10,
+      cbetPct: 85, betPct: byStrength(90, 85, 60, 75, 50), continuePct: byStrength(100, 98, 80, 75, 30), raisePct: byStrength(60, 35, 10, 30, 15), betSizePct: 80,
+      studyChartPct: STUDY_CHART_DEFAULTS.maniac,
     }),
   ];
 }
@@ -91,6 +110,7 @@ export function profileProblems(p: OpponentProfile): string[] {
   OPEN_GROUPS.forEach((g) => check(`Open ${g}`, a?.openPct?.[g]));
   check('Limp', a?.limpPct); check('3-bet', a?.threeBetPct); check('Call an open', a?.callOpenPct);
   check('Fold to a 3-bet', a?.foldToThreeBetPct); check('4-bet', a?.fourBetPct); check('C-bet', a?.cbetPct);
+  if (a?.studyChartPct !== undefined) check('Follow the study chart', a.studyChartPct);
   STRENGTHS.forEach((s) => { check(`Bet (${s})`, a?.betPct?.[s]); check(`Continue (${s})`, a?.continuePct?.[s]); check(`Raise (${s})`, a?.raisePct?.[s]); });
   if (!(typeof a?.betSizePct === 'number' && a.betSizePct >= 10 && a.betSizePct <= 300)) errors.push('Bet size must be 10–300% of the pot');
   if (pct(a?.threeBetPct) && pct(a?.callOpenPct) && a.threeBetPct + a.callOpenPct > 100) errors.push('3-bet plus call an open cannot exceed 100%');

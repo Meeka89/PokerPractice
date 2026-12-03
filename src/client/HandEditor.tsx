@@ -64,6 +64,7 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
     const base = BUILT_IN_PRESETS.find((p) => p.id === (type === 'cash' ? 'builtin-cash' : 'builtin-tournament'))!.settings;
     update((h) => {
       h.settings = { ...structuredClone(base), tableSize: h.settings.tableSize };
+      delete h.vacantPositions;
       h.seats.forEach((s) => (s.stack = base.defaultStack));
     });
   };
@@ -164,13 +165,15 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
           <select value={settings.tableSize} onChange={(e) => {
             const n = Number(e.target.value);
             if (n < settings.tableSize && hand.actions.length && !confirm('Removing seats will re-check every recorded action. Continue?')) return;
-            update((h) => Object.assign(h, resizeTable(h, n)));
+            update((h) => { Object.assign(h, resizeTable(h, n)); delete h.vacantPositions; });
           }}>
             {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
       </div>
       {rep.setupErrors.map((e) => <div key={e} className="alert error">{e}</div>)}
+      {hand.vacantPositions?.deadButton && <p className="small muted">Dealer button at a vacant seat.</p>}
+      {hand.vacantPositions?.deadSmallBlind && <p className="small muted">No small blind was posted.</p>}
 
       <table className="seats">
         <thead>
@@ -189,7 +192,13 @@ function SetupPanel({ hand, update, rep, presets }: { hand: HandRecord; update: 
               <tr key={s.seat} className={s.seat === hand.heroSeat ? 'hero-row' : ''}>
                 <td>{s.seat}</td>
                 <td><strong>{rep.positions[s.seat] ?? '—'}</strong></td>
-                <td><input type="radio" name="button" aria-label={`Button on seat ${s.seat}`} checked={hand.buttonSeat === s.seat} onChange={() => update((h) => void (h.buttonSeat = s.seat))} /></td>
+                <td><input type="radio" name="button" aria-label={`Button on seat ${s.seat}`}
+                  checked={!hand.vacantPositions?.deadButton && hand.buttonSeat === s.seat}
+                  onChange={() => update((h) => {
+                    h.buttonSeat = s.seat;
+                    if (h.vacantPositions?.deadSmallBlind) h.vacantPositions.deadButton = false;
+                    else delete h.vacantPositions;
+                  })} /></td>
                 <td><input type="radio" name="hero" aria-label={`Hero in seat ${s.seat}`} checked={hand.heroSeat === s.seat} onChange={() => update((h) => void (h.heroSeat = s.seat))} /></td>
                 <td><input value={s.name} placeholder={s.seat === hand.heroSeat ? 'Hero' : 'optional'} style={{ width: 100 }} onChange={(e) => update((h) => void (h.seats[s.seat - 1].name = e.target.value))} /></td>
                 <td>
@@ -627,7 +636,7 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
       const next = structuredClone(prev);
       fn(next);
       if (next.decisionReviews?.length || (next.origin.kind === 'simulated' && next.origin.opponentChartActions?.length)) {
-        const comparable = (h: HandRecord) => [h.settings, h.seats, h.heroSeat, h.buttonSeat, h.holeCards, h.board, h.actions];
+        const comparable = (h: HandRecord) => [h.settings, h.seats, h.heroSeat, h.buttonSeat, h.vacantPositions, h.holeCards, h.board, h.actions];
         if (JSON.stringify(comparable(next)) !== JSON.stringify(comparable(prev))) {
           delete next.decisionReviews;
           if (next.origin.kind === 'simulated') delete next.origin.opponentChartActions;
@@ -684,7 +693,7 @@ export function HandEditor({ handId, presetId }: { handId?: string; presetId?: s
         </div>
         <div>
           {last && (
-            <Table state={last.state} settings={hand.settings} buttonSeat={hand.buttonSeat} heroSeat={hand.heroSeat} board={hand.board} boardVisible={last.boardVisible}
+            <Table state={last.state} settings={hand.settings} buttonSeat={hand.buttonSeat} deadButton={hand.vacantPositions?.deadButton} heroSeat={hand.heroSeat} board={hand.board} boardVisible={last.boardVisible}
               holeCards={hand.holeCards} revealOpponents pots={last.pots} potTotal={last.potTotal} />
           )}
           <section className="panel">

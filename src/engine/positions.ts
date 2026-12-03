@@ -1,3 +1,5 @@
+import type { VacantPositions } from './types.ts';
+
 /** Position names for seats after the big blind, by how many there are. */
 const EARLY_NAMES: Record<number, string[]> = {
   0: [],
@@ -19,12 +21,20 @@ export function sbSeat(buttonSeat: number, size: number): number {
   return size === 2 ? buttonSeat : seatAfter(buttonSeat, 1, size);
 }
 
-export function bbSeat(buttonSeat: number, size: number): number {
-  return size === 2 ? seatAfter(buttonSeat, 1, size) : seatAfter(buttonSeat, 2, size);
+export function bbSeat(buttonSeat: number, size: number, vacant?: VacantPositions): number {
+  return seatAfter(buttonSeat, size === 2 || vacant?.deadSmallBlind ? 1 : 2, size);
 }
 
 /** Maps every seat to its position name for this button. */
-export function positionNames(buttonSeat: number, size: number): Record<number, string> {
+export function positionNames(buttonSeat: number, size: number, vacant?: VacantPositions): Record<number, string> {
+  if (vacant?.deadButton || vacant?.deadSmallBlind) {
+    const fullSize = size + Number(vacant.deadButton) + Number(vacant.deadSmallBlind);
+    const full = positionNames(fullSize, fullSize);
+    const order = [full[fullSize], ...Array.from({ length: fullSize - 1 }, (_, i) => full[i + 1])]
+      .filter((name) => !(name === 'BTN' && vacant.deadButton) && !(name === 'SB' && vacant.deadSmallBlind));
+    // For a dead button, buttonSeat is the last occupied seat before the button.
+    return Object.fromEntries(order.map((name, i) => [seatAfter(buttonSeat, i + Number(vacant.deadButton), size), name]));
+  }
   const names: Record<number, string> = {};
   if (size === 2) {
     names[buttonSeat] = 'BTN/SB';

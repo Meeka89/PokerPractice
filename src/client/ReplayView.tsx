@@ -120,7 +120,7 @@ export function ReplayView({ handId }: { handId: string }) {
       )}
       <div className="replay-grid">
         <div>
-          <Table state={frame.state} settings={settings} buttonSeat={hand.buttonSeat} heroSeat={hand.heroSeat} board={hand.board} boardVisible={frame.boardVisible}
+          <Table state={frame.state} settings={settings} buttonSeat={hand.buttonSeat} deadButton={hand.vacantPositions?.deadButton} heroSeat={hand.heroSeat} board={hand.board} boardVisible={frame.boardVisible}
             holeCards={hand.holeCards} revealOpponents={reveal || showdown} pots={frame.pots} potTotal={frame.potTotal}
             motion={{ id: hand.id, step: index }} awards={atEnd ? outcome?.won : null} />
           <div className="replay-controls">

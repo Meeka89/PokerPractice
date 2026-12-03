@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { cardLabel } from '../../engine/cards.ts';
+import { formatBB } from '../../engine/money.ts';
+import { practiceDeparture } from '../../engine/practiceReview.ts';
 import type { TournamentReview } from '../../engine/tournamentReview.ts';
 import { api } from '../api.ts';
 import { CopyTextButton } from './CopyHandButton.tsx';
@@ -26,6 +29,20 @@ export function TournamentReviewPanel({ id }: { id: string }) {
       </div>
       {report.missing > 0 && <p className="muted">{report.missing} saved replays are unavailable.</p>}
       <h3>Decisions to revisit</h3>
+      {report.losses.length > 0 ? <details className="observed-report" open>
+        <summary>Biggest losses by chips ({report.losses.length})</summary>
+        <ol className="tournament-review-list">
+          {report.losses.map(({ handId, handNumber, net, bigBlind, level, tableNumber, heroCards }) => <li key={handId}>
+            <strong><a href={`#/hand/${encodeURIComponent(handId)}`}>Hand {handNumber}</a></strong>
+            <span> · Lost {(-net).toLocaleString()} chips ({formatBB(-net, bigBlind)})</span>
+            <div className="small muted">{[
+              heroCards?.map(cardLabel).join(' ') ?? 'Hero cards unknown',
+              level === null ? null : `Level ${level}`,
+              tableNumber === undefined ? null : `Table ${tableNumber}`,
+            ].filter(Boolean).join(' · ')}</div>
+          </li>)}
+        </ol>
+      </details> : <p className="muted">No losing replays to revisit.</p>}
       {!report.preflop.length && !report.postflop.length && <p className="muted">The recorded evidence flagged no decisions.</p>}
       {report.preflop.length > 0 && <ReviewList title="Preflop chart departures" entries={report.preflop} />}
       {report.postflop.length > 0 && <ReviewList title="Postflop calls with negative modeled chip EV" entries={report.postflop} />}
@@ -37,11 +54,18 @@ function ReviewList({ title, entries }: { title: string; entries: TournamentRevi
   return <details className="observed-report" open>
     <summary>{title} ({entries.length})</summary>
     <ol className="tournament-review-list">
-      {entries.map(({ handId, handNumber, review }) => <li key={`${handId}-${review.actionIndex}`}>
-        <strong><a href={`#/hand/${encodeURIComponent(handId)}?action=${review.actionIndex}`}>Hand {handNumber} · {review.street} {review.chosen}</a></strong>
-        <div className="small">{review.frequency === 0 ? '0% in the reference chart' : review.facts?.find(({ label }) => label === 'Modeled call EV vs fold')?.value} · {review.reference}</div>
-        <p className="small muted">{review.explanation}</p>
-      </li>)}
+      {entries.map(({ handId, handNumber, review }) => {
+        const departure = practiceDeparture(review);
+        return <li key={`${handId}-${review.actionIndex}`}>
+          <strong><a href={`#/hand/${encodeURIComponent(handId)}?action=${review.actionIndex}`}>Hand {handNumber} · {review.street} {review.chosen}</a></strong>
+          <div className="small">
+            {departure === 'sizing' ? <span className="status-partial">Sizing departure · 0% at this size</span>
+              : departure === 'action' ? <span className="status-invalid">Action departure · 0% in the reference chart</span>
+              : review.facts?.find(({ label }) => label === 'Modeled call EV vs fold')?.value} · {review.reference}
+          </div>
+          <p className="small muted">{review.explanation}</p>
+        </li>;
+      })}
     </ol>
   </details>;
 }

@@ -7,6 +7,8 @@ it('totals prizes and finished ROI while reserving active buy-ins', () => {
     { buyIn: 200, finish: { place: 4, prize: 0, tied: 1 } },
     { buyIn: 0, finish: { place: 3, prize: 0, tied: 1 } },
     { buyIn: 300, finish: null },
+    { buyIn: 500, finish: null, entryStatus: 'waiting' },
+    { buyIn: 200, finish: null, entryStatus: 'missed' },
   ], { opening: 10000, targetBuyIns: 40 });
   expect(totals).toMatchObject({ balance: 10100n, roi: 1, profit: 400n, spent: 700n,
     prizes: 800n, active: 1, activeBuyIns: 300n, finished: 3, cashed: 1 });

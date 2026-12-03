@@ -96,7 +96,8 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   const chartDepth = depth === null ? null : normalized(depth);
   const chartBlinds = { ...blinds, bb: UNITS_PER_BB, sb: normalized(blinds.sb), ante: normalized(blinds.ante) };
   const forcedAllIn = live.some((player) => player.allIn && !prior.some((action) => action.seat === player.seat));
-  const spot: SpotQuery | null = c.scenario && !forcedAllIn
+  const deadPosition = hand.vacantPositions?.deadSmallBlind ? 'No small blind was posted' : hand.vacantPositions?.deadButton ? 'The dealer button is vacant' : null;
+  const spot: SpotQuery | null = c.scenario && !forcedAllIn && !deadPosition
     ? { gameType: hand.settings.game.type, tableSize: hand.settings.tableSize, heroPosition, scenario: c.scenario, villainPosition,
       depth: chartDepth, openTo: chartOpen, threeBetTo: chartThreeBet,
       blinds: chartBlinds }
@@ -114,7 +115,8 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   if (spot && c.villainSeat !== null && (chartOpen !== null || chartThreeBet !== null)) {
     spot.allInFaced = live.find((player) => player.seat === c.villainSeat)?.allIn;
   }
-  const situation = forcedAllIn ? 'A player is already all-in from forced posts'
+  const situation = forcedAllIn ? 'A player is already all-in from forced posts' : deadPosition
+    ? `${deadPosition}, which changes the preflop setup for the available charts`
     : describe({ ...c, openTo: chartOpen, threeBetTo: chartThreeBet }, heroPosition, villainPosition);
   return { spot, heroPosition, depth: chartDepth, situation };
 }

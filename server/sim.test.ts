@@ -17,9 +17,9 @@ afterEach(() => store.close());
 const profiles = () => Object.fromEntries(store.listProfiles().map((p) => [p.profile.id, p])) as Record<OpponentType, ProfileRevision>;
 
 describe('opponent types in the store', () => {
-  it('seeds regular, unknown, and rookie at revision 1', () => {
-    expect(store.schemaVersion()).toBe(18);
-    expect(store.listProfiles().map((p) => [p.profile.id, p.revision])).toEqual([['regular', 1], ['unknown', 1], ['rookie', 1]]);
+  it('seeds regular, unknown, rookie, and maniac at revision 1', () => {
+    expect(store.schemaVersion()).toBe(20);
+    expect(store.listProfiles().map((p) => [p.profile.id, p.revision])).toEqual([['regular', 1], ['unknown', 1], ['rookie', 1], ['maniac', 1]]);
   });
 
   it('saves revisions, keeps old ones, and refuses a stale save', () => {
@@ -92,7 +92,7 @@ describe('opponent and simulated-hand API', () => {
       ];
       for (const body of broken) expect((await call('PUT', '/hands/sim-1', body)).status).toBe(400);
 
-      const headsUp = freshDealConfig({ id: 'heads-up', seed: 9, profiles: profiles(), defaultType: 'rookie',
+      const headsUp = freshDealConfig({ id: 'heads-up', seed: 9, profiles: profiles(), defaultType: 'regular',
         settings: { ...BUILT_IN_PRESETS[0].settings, tableSize: 2 }, heroPosition: 'BB', stack: 10000 });
       headsUp.preflopCharts = store.listCharts();
       headsUp.knownHole[headsUp.buttonSeat] = ['As', 'Ah'];

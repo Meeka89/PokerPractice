@@ -9,11 +9,11 @@ import { actionForChartOption, classFrequencies, matchChart, rangeOptionForActio
 import { preflopContext } from './decisions.ts';
 import { buildDrillHand, seededRandom } from './drill.ts';
 import { BUILT_IN_PRESETS, newHand } from './hand.ts';
-import { profileActionFrequencies, profileDecider, preflopChoice, preflopSituation, type DecisionMaker, type OpponentView, type ProfileRevision, type ViewAction } from './opponents.ts';
+import { profileActionFrequencies, profileDecider, preflopChoice, preflopSituation, studyChartShare, type DecisionMaker, type OpponentView, type ProfileRevision, type ViewAction } from './opponents.ts';
 import { positionNames } from './positions.ts';
 import { cardsToClass, classCombos, ALL_CLASSES, type HandClass } from './range.ts';
 import { checkAction, legalOptions, potTotal, replayHand, type LegalOptions, type Replay, type TableState } from './replay.ts';
-import { OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType,
+import { CLASSIC_OPPONENT_TYPES, OPPONENT_TYPES, type Card, type GameSettings, type HandAction, type HandRecord, type MaybeCard, type OpponentType,
   type RandomOpponentChoice, type SeatSetup, type SimulationStart, type Street, type Units } from './types.ts';
 
 export interface SimConfig {
@@ -21,6 +21,7 @@ export interface SimConfig {
   label: string;
   settings: GameSettings;
   buttonSeat: number;
+  vacantPositions?: HandRecord['vacantPositions'];
   heroSeat: number;
   seats: SeatSetup[];
   start: SimulationStart;
@@ -173,6 +174,7 @@ export function createSimulation(config: SimConfig): Simulation {
     ...newHand(config.settings, config.id),
     label: config.label,
     buttonSeat: config.buttonSeat,
+    ...(config.vacantPositions ? { vacantPositions: config.vacantPositions } : {}),
     heroSeat: config.heroSeat,
     seats: config.seats.map((s) => ({ ...s })),
     actions: [...config.prior],
@@ -251,8 +253,24 @@ function preflopChartDecision(sim: Simulation, rep: Replay, view: OpponentView, 
   return null;
 }
 
+/** Whether this decision follows a matching study chart. A separate stream keeps the deal and other choices unchanged. */
+function followsStudyChart(profile: ProfileRevision['profile'], seed: number, actionIndex: number): boolean {
+  const share = studyChartShare(profile.assumptions);
+  return share >= 100 || (share > 0 && seededRandom(stepSeed(stepSeed(seed, actionIndex), -5))() * 100 < share);
+}
+
 /** Reveals board cards and lets opponents act until the hero must decide or the hand ends. */
 export function advance(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>, deciders: Partial<Record<OpponentType, DecisionMaker>> = {}): SimStatus {
+  return advanceSimulation(sim, profiles, deciders, true);
+}
+
+/** Use the same opponent decisions for every seat at an unattended tournament table. */
+export function playUnattendedHand(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>): Replay {
+  return advanceSimulation(sim, profiles, {}, false).replay;
+}
+
+function advanceSimulation(sim: Simulation, profiles: Record<OpponentType, ProfileRevision>, deciders: Partial<Record<OpponentType, DecisionMaker>>,
+  stopAtHero: boolean): SimStatus {
   const { hand } = sim;
   const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
   if (!origin) throw new Error('Not a simulated hand');
@@ -267,7 +285,7 @@ export function advance(sim: Simulation, profiles: Record<OpponentType, ProfileR
     if (rep.outcome) return { kind: 'done', replay: rep };
     const next = rep.next;
     if (!next) return { kind: 'done', replay: rep };
-    if (next.seat === hand.heroSeat) {
+    if (stopAtHero && next.seat === hand.heroSeat) {
       if (origin.firstHeroAction === null) {
         origin.firstHeroAction = hand.actions.length;
         hand.decisionPoint = hand.actions.length;
@@ -277,7 +295,8 @@ export function advance(sim: Simulation, profiles: Record<OpponentType, ProfileR
     const type = hand.seats.find((s) => s.seat === next.seat)!.type;
     const view = opponentView(hand, rep, next.seat);
     const random = seededRandom(stepSeed(origin.seed, hand.actions.length));
-    const chartDecision = deciders[type] ? null : preflopChartDecision(sim, rep, view, random);
+    const chartDecision = deciders[type] || !followsStudyChart(profiles[type].profile, origin.seed, hand.actions.length)
+      ? null : preflopChartDecision(sim, rep, view, random);
     const decide = deciders[type] ?? profileDecider(profiles[type].profile);
     let action = chartDecision?.action ?? decide(view, random);
     if (action.seat !== next.seat || checkAction(rep.final!, next, action, String)) {
@@ -358,7 +377,8 @@ export function randomDealConfig(c: Pick<Common, 'id' | 'seed' | 'profiles'> & {
   const types: Record<string, OpponentType> = {};
   if (c.opponents === 'mixed') {
     for (let seat = 1; seat <= tableSize; seat++) {
-      if (seat !== heroSeat) types[seat] = OPPONENT_TYPES[integer(0, OPPONENT_TYPES.length - 1)];
+      // Random tables keep the original three types, so each saved seed still deals the same table.
+      if (seat !== heroSeat) types[seat] = CLASSIC_OPPONENT_TYPES[integer(0, CLASSIC_OPPONENT_TYPES.length - 1)];
     }
   }
   const defaultType = c.opponents === 'mixed' ? 'unknown' : c.opponents;
@@ -405,10 +425,11 @@ export function handDecisionConfig(c: Common & { source: HandRecord; actionIndex
     notes,
     config: {
       id: c.id, label: `Practice: ${src.label || 'logged hand'}`, settings: src.settings, buttonSeat: src.buttonSeat, heroSeat: src.heroSeat, seats,
+      vacantPositions: src.vacantPositions,
       start: { kind: 'hand', sourceHandId: src.id, sourceActionIndex: c.actionIndex }, prior: src.actions.slice(0, c.actionIndex),
       knownHole, knownBoard, types, profiles: c.profiles, seed: c.seed,
     },
   };
 }
 
-export const OPPONENT_LABEL: Record<OpponentType, string> = { regular: 'Regular', unknown: 'Unknown', rookie: 'Rookie' };
+export const OPPONENT_LABEL: Record<OpponentType, string> = { regular: 'Regular', unknown: 'Unknown', rookie: 'Rookie', maniac: 'Maniac' };

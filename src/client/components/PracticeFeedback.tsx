@@ -1,3 +1,4 @@
+import { practiceDeparture } from '../../engine/practiceReview.ts';
 import type { PracticeDecisionReview, Street } from '../../engine/types.ts';
 
 const streets: Street[] = ['preflop', 'flop', 'turn', 'river'];
@@ -6,9 +7,11 @@ const pct = (value: number) => value > 0 && value < 0.01 ? '<0.01%' : `${formatP
 
 function Decision({ review }: { review: PracticeDecisionReview }) {
   const { frequency } = review;
-  const status = review.kind === 'postflop' ? 'Evidence' : frequency === null ? 'Unrated' : frequency > 0 ? 'Supported' : 'Departure';
+  const sizing = practiceDeparture(review) === 'sizing';
+  const status = review.kind === 'postflop' ? 'Evidence' : frequency === null ? 'Unrated' : frequency > 0 ? 'Supported' : sizing ? 'Sizing departure' : 'Action departure';
+  const tone = review.kind === 'postflop' ? 'decision' : frequency === null || sizing ? 'warning' : frequency > 0 ? 'ok' : 'error';
   return (
-    <div className={`alert ${review.kind === 'postflop' ? 'decision' : frequency === null ? 'warning' : frequency > 0 ? 'ok' : 'error'}`}>
+    <div className={`alert ${tone}`}>
       <strong>{review.chosen} · {status}{frequency === null ? '' : ` (${pct(frequency)})`}</strong>
       {review.alternatives.length > 0 && <div>{review.alternatives.map((option) => `${option.label} ${pct(option.frequency)}`).join(' · ')}</div>}
       <div className="small">{review.reference}. {review.explanation}</div>

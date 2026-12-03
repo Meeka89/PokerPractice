@@ -44,17 +44,45 @@ Use **Animation speed** above the table to adjust the deal, card flips, chip mov
 
 ## Tournament practice and bankroll
 
-Open **Play → Tournaments** to start or resume a single-table event. **Hyper** starts with 2,500 chips per player, 50/100 blinds and levels that last four hands. **Deep stack** starts with 5,000 chips, 25/50 blinds and levels that last twelve hands. Both presets use a one-big-blind ante. Customize the field, starting stacks, schedule, payouts, and opponents before starting. The last level continues until the event ends.
+Open **Play → Tournaments** to start or resume an event. Set **Players at the start** from 2 to 100 and one **Starting stack** for everyone. Choose a **Structure** preset to set the starting stack and level length on a shared blind ladder that starts at 50/100 with a big-blind ante:
+
+| Structure | Starting stack | Depth at 50/100 | Hands per level |
+|---|---|---|---|
+| Deepstack | 20,000 | 200 BB | 15 |
+| Regular | 10,000 | 100 BB | 10 |
+| Turbo | 5,000 | 50 BB | 6 |
+| Hyper | 2,500 | 25 BB | 3 |
+
+You can still edit the stack, the blind schedule, the buy-in, and the opponents after choosing a preset. The last level continues until the event ends.
+
+**Mix for the buy-in** draws each opponent from shares that depend on the buy-in, and the setup form shows them. Recreational players, mostly passive rookies plus a few maniacs, fill most seats at the smallest buy-ins. Regulars grow on a log scale with the stakes. The shares are estimates. Reviews describe low-stakes online fields, such as CoinPoker's, as mostly recreational, so these are set a little tougher than that:
+
+| Buy-in | Rookies | Maniacs | Unknowns | Regulars |
+|---|---|---|---|---|
+| $1 | 40% | 8% | 32% | 20% |
+| $2 | 37% | 7% | 33% | 23% |
+| $10 | 31% | 6% | 33% | 30% |
+| $100 | 22% | 4% | 34% | 40% |
+| $1,000 | 13% | 2% | 30% | 55% |
+| $10,000 or more | 4% | 1% | 25% | 70% |
+
+Late entrants are drawn from the same shares. Events saved before this option keep their even draw of regulars, unknowns and rookies.
+
+Fields of more than seven players start at several seven-seat tables, and so does any event with late registration, since late entries can grow the field. One hand plays at each other table when your hand settles, using the same blind level. The leaderboard shows each active player's table, seat, and stack. When a table breaks, its players draw new seats. Between rounds, the player due the big blind next at a fuller table moves to the first available seat in big-blind order at a shorter table, skipping the small blind. A bustout can leave the small blind or button vacant. The move notice shows your new seat and tells you if you post the big blind that hand. Reloading keeps the same seat, stack, and decision. Expand **Moves before hand** in the tournament history to see each seat change.
+
+With **Allow late registration**, the opening field registers before the first hand. Choose **Register before the first hand** to join it, or **Watch first and register late** to simulate rounds and decide when to enter. You pay the buy-in once when you register. Set the **Fewest late entries** and **Most late entries** (up to 100), the fee included in each buy-in, and a cutoff before the final blind level. The number of late opponents is drawn from that range when the event starts and stays hidden until they arrive, so each event fills differently. Late entrants get the full starting stack and can take their seats at a hand boundary. If a new seat is between the button and small blind, the player waits one deal. [Poker TDA seating rules](https://www.pokertda.com/view-poker-tda-rules/)
+
+The prize pool grows by the buy-in less the fee for every entry. As in real multi-table events, the number of paid places follows the field: 15% of the entries, rounded up, so late entries add paid places as well as prize money. Single tables pay like sit-and-gos: winner takes all up to five entries, two places for 6–8, and at least three from 9. Shares fall steeply at the top and flatten toward the minimum cash, with each place's share proportional to 1 / (place + 0.5). Twenty entries pay three places at about 49/30/21%, 21 entries pay four, and 70 entries pay eleven with about 27% to first and about two buy-ins for the minimum cash. The setup form previews the payouts for the opening field and for the fewest and most late entries. The entry count, places paid, pool, and payouts lock at the end of the selected level. If you bust before the cutoff, simulate the remaining registration rounds to confirm your place and prize. Reloading keeps the same registration progress. Turn off late registration for a fixed field, which pays the same standard structure for its size. Players eliminated at different tables in the same round tie and split their prizes.
 
 Set an **Opening bankroll** and an optional **Target buy-ins** on the tournament page. The available simulated balance subtracts the buy-ins for saved events and adds prizes as those events finish. Finished-event ROI divides finished-event profit by those events' buy-ins. The selected buy-in shows how many entries the available balance covers.
 
-**Start random tournament** deals unequal stacks from the total starting chip pool and picks an opening button. It uses the selected field size, blind schedule, payouts, and opponent setting. With **Random mix**, opponent types are dealt for the event. Saved random tournaments resume with the same stacks, cards, and progress.
+**Start random tournament** deals unequal stacks from the total starting chip pool and picks an opening button. It uses the selected field size, blind schedule, payouts, and opponent setting. With **Mix for the buy-in**, opponent types are dealt for the event. Saved random tournaments resume with the same stacks, cards, and progress.
 
-With three to five players, the app can use the six-max preflop charts for the seats nearest the button. The first player to act is BTN three-handed, CO four-handed, and HJ five-handed. The review names the six-max reference when it uses one.
+With three to five players, the app can use the six-max preflop charts for the seats nearest the button. The first player to act is BTN three-handed, CO four-handed, and HJ five-handed in a standard deal. The review names the six-max reference when it uses one. It explains the coverage gap when the button or small blind is vacant, since the standard charts assume those positions are filled.
 
-Your decision and the tournament state are saved after each action. **Deal next hand** carries forward the exact chip stacks, removes busted players, and moves to the next level when due. The app uses a moving button at multiway tables and advances the big blind when play becomes heads-up. Simultaneous eliminations are ranked by the stacks at the start of the hand. Equal stacks split the affected prizes, with any extra cent assigned in seat order. [Poker TDA heads-up rule](https://www.pokertda.com/view-poker-tda-rules/)
+Your decision and the tournament state are saved after each action. **Deal next hand** carries forward the exact chip stacks, removes busted players, and moves to the next level when due. Single-table events use a moving button at multiway tables. The big blind advances when play becomes heads-up. Simultaneous eliminations at one table are ranked by the stacks at the start of the hand. Equal ranks split the affected prizes, with any extra cent assigned in seat order. [Poker TDA heads-up rule](https://www.pokertda.com/view-poker-tda-rules/)
 
-The chip leaderboard, average stack, and smallest active stack update after each settled hand. The event ends when you bust or win. **Tournament review** links to recorded chart departures and postflop calls with negative modeled chip EV. **Copy winning hands** and **Copy losing hands** copy the selected completed hand histories with their recorded reviews for pasting into ChatGPT. Each settled hand also has its own read-only replay.
+The chip leaderboard, average stack, and smallest active stack update after each settled hand. The event ends when you bust or win. In **Tournament review**, **Biggest losses by chips** lists losing hands in order and links each one to its replay. The list shows the loss in chips and BB at that hand’s level. The review also links to chart departures and postflop calls with negative modeled chip EV. **Copy winning hands** and **Copy losing hands** copy the selected completed hand histories with their recorded reviews for pasting into ChatGPT.
 
 Open **MTT registration preview** from **Tournaments** to step through regular registration and late entries. Set the field counts, buy-in, fee, and final late-registration level. Each entry adds the buy-in less the fee to the prize pool. At the end of the final late level, entries close and the pool locks. Reloading the preview in the same tab keeps the current phase and remaining arrivals.
 
@@ -70,7 +98,11 @@ The hand engine calculates the stacks after each outcome, including the split on
 
 ## Simulated opponents
 
-Regular, Unknown, and Rookie use editable tendencies. In spots without a matching preflop chart, the current profiles account for the price of an open or reraise and the situation in the blinds. Postflop they adjust to the price of a call, board texture, position, and how many players are still in the pot. For context, see [large preflop raises](https://blog.gtowizard.com/how-to-respond-to-large-preflop-raises-in-poker/) and [multiway continuation bets](https://blog.gtowizard.com/playing-in-position-against-two-callers/).
+Regular, Unknown, Rookie, and Maniac use editable tendencies. The maniac is a loose-aggressive recreational player: it opens 40–70% of hands by position, 3-bets wide, stacks off light, and keeps betting without a hand. In spots without a matching preflop chart, the current profiles account for the price of an open or reraise and the situation in the blinds. Postflop they adjust to the price of a call, board texture, position, and how many players are still in the pot. For context, see [large preflop raises](https://blog.gtowizard.com/how-to-respond-to-large-preflop-raises-in-poker/) and [multiway continuation bets](https://blog.gtowizard.com/playing-in-position-against-two-callers/).
+
+Each profile sets how often it follows a matching study chart before the flop. Regulars follow the charts every time, unknowns half the time, and rookies and maniacs never. Rookies limp, call raises wider and fold less often. Maniacs raise and re-raise far too often. Across 12 seeded $2 events, opponents at the hero's table played about 22% of hands as regulars, 26% as unknowns, 38% as rookies (10% limped) and 49% as maniacs (35% raised). Study charts cover heads-up play and tournament tables of up to seven players. Elsewhere, every type uses its own ranges.
+
+Schema 19 adds these shares as a new revision of each existing profile, and schema 20 adds the maniac. Earlier revisions, including those pinned by in-progress tournaments and recorded practice, keep following the charts every time.
 
 Schema 18 adds the contextual rules as a new revision of existing profiles and keeps their edited percentages. Recorded reviews and in-progress tournaments can still load the original profile revision.
 

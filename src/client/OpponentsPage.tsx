@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { OPEN_GROUPS, preflopChoice, profileProblems, type OpponentProfile, type ProfileAssumptions, type ProfileRevision } from '../engine/opponents.ts';
+import { OPEN_GROUPS, preflopChoice, profileProblems, studyChartShare, type OpponentProfile, type ProfileAssumptions, type ProfileRevision } from '../engine/opponents.ts';
 import { preflopOrder } from '../engine/positions.ts';
 import { ALL_CLASSES, comboCount } from '../engine/range.ts';
 import { STRENGTH_LABELS, STRENGTHS, type Strength } from '../engine/strength.ts';
@@ -146,6 +146,11 @@ export function OpponentsPage() {
               <PctInput label="Fold to a 3-bet (share of its opens)" value={a.foldToThreeBetPct} disabled={readOnly} onChange={(v) => set((x) => void (x.foldToThreeBetPct = v))} />
               <PctInput label="4-bet / stack off" value={a.fourBetPct} disabled={readOnly} onChange={(v) => set((x) => void (x.fourBetPct = v))} />
             </div>
+            <div className="pct-grid">
+              <PctInput label="Follow the study chart when one fits the spot" value={studyChartShare(a)} disabled={readOnly}
+                onChange={(v) => set((x) => void (x.studyChartPct = v))} />
+            </div>
+            <p className="muted small">Otherwise the ranges above decide. Study charts exist for heads-up play and tournament tables of up to seven players.</p>
           </section>
           <section className="panel">
             <h2>Postflop</h2>

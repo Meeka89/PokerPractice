@@ -5,6 +5,11 @@
  * Tournament event hands use whole chips and store the big blind in chips.
  */
 
+export interface VacantPositions {
+  deadButton: boolean;
+  deadSmallBlind: boolean;
+}
+
 export type Units = number;
 /** Units per big blind: amounts are stored in hundredths of a big blind. */
 export const UNITS_PER_BB = 100;
@@ -75,8 +80,10 @@ export interface Preset {
 }
 
 /** How the player reads an opponent. "unknown" when there is no read. */
-export type OpponentType = 'regular' | 'unknown' | 'rookie';
-export const OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie'];
+export type OpponentType = 'regular' | 'unknown' | 'rookie' | 'maniac';
+export const OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie', 'maniac'];
+/** The original three types. Even random draws saved before the maniac type keep using them, so their seeds deal the same players. */
+export const CLASSIC_OPPONENT_TYPES: OpponentType[] = ['regular', 'unknown', 'rookie'];
 
 export interface SeatSetup {
   /** Seat number 1..tableSize, clockwise. */
@@ -90,6 +97,8 @@ export interface SeatSetup {
 
 export type ActionType = 'fold' | 'check' | 'call' | 'bet' | 'raise';
 
+export type ChartDeparture = 'action' | 'sizing';
+
 export interface PracticeDecisionReview {
   actionIndex: number;
   street: Street;
@@ -99,6 +108,7 @@ export interface PracticeDecisionReview {
   reference: string;
   explanation: string;
   kind?: 'chart' | 'uncovered' | 'postflop';
+  departure?: ChartDeparture;
   chart?: { id: string; revision: number };
   facts?: { label: string; value: string }[];
 }
@@ -136,7 +146,7 @@ export type RandomOpponentChoice = OpponentType | 'mixed';
 
 export type SimulationStart =
   | { kind: 'fresh'; random?: { opponents: RandomOpponentChoice } }
-  | { kind: 'tournament'; tournamentId: string; handNumber: number }
+  | { kind: 'tournament'; tournamentId: string; handNumber: number; tableNumber?: number }
   | { kind: 'chart'; chartId: string; chartRevision: number }
   | { kind: 'hand'; sourceHandId: string; sourceActionIndex: number };
 
@@ -166,7 +176,9 @@ export interface HandRecord {
   label: string;
   notes: string;
   settings: GameSettings;
+  /** When the button is vacant, this anchors clockwise action at the last occupied seat before it. */
   buttonSeat: number;
+  vacantPositions?: VacantPositions;
   heroSeat: number;
   seats: SeatSetup[];
   /** Keyed by seat number. A missing seat means its cards are unknown. */

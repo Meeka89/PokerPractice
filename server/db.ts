@@ -32,15 +32,15 @@ import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput }
 import { legacyChartReference, reviewsForReplay } from '../src/engine/practiceReview.ts';
 import { randomSeed } from '../src/engine/drill.ts';
 import {
-  actInTournament, dealTournamentHand, newTournament, tournamentSummary, tournamentView,
+  actInTournament, dealTournamentHand, enterTournamentLate, newTournament, simulateRegistrationRounds, tournamentSummary, tournamentView,
   type Tournament, type TournamentConfig, type TournamentProfiles, type TournamentSummary, type TournamentView,
 } from '../src/engine/tournament.ts';
 import type { TournamentBankrollSettings } from '../src/engine/tournamentBankroll.ts';
 import { exportTournamentHandsForReview } from '../src/engine/handExport.ts';
 import { reviewTournamentHands, type TournamentHandSelection, type TournamentReviewHand } from '../src/engine/tournamentReview.ts';
-import { defaultProfiles, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
+import { defaultProfiles, STUDY_CHART_DEFAULTS, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
 import { OPPONENT_LABEL } from '../src/engine/sim.ts';
-import { OPPONENT_TYPES } from '../src/engine/types.ts';
+import { OPPONENT_TYPES, type OpponentType } from '../src/engine/types.ts';
 import type { DrillAttempt, DrillCount, DrillProgress, DrillResult, DrillResultInput } from '../src/engine/attempts.ts';
 
 export class ConflictError extends Error {}
@@ -267,6 +267,30 @@ const MIGRATIONS: Migration[] = [
         .run(row.id, revision, now, 'Contextual bets and calls', data);
     }
   },
+  // 19: only regulars always follow the study charts preflop; earlier revisions keep following them every time.
+  (db) => {
+    const rows = db.prepare('SELECT id, revision, data FROM opponent_profiles').all() as { id: OpponentType; revision: number; data: string }[];
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      const profile = JSON.parse(row.data) as OpponentProfile;
+      const share = STUDY_CHART_DEFAULTS[row.id];
+      if (share === undefined || profile.assumptions.studyChartPct !== undefined) continue;
+      const data = JSON.stringify({ ...profile, assumptions: { ...profile.assumptions, studyChartPct: share }, updatedAt: now });
+      const revision = row.revision + 1;
+      db.prepare('UPDATE opponent_profiles SET revision = ?, updated_at = ?, data = ? WHERE id = ?').run(revision, now, data, row.id);
+      db.prepare('INSERT INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)')
+        .run(row.id, revision, now, `Follows the study charts in ${share}% of preflop spots`, data);
+    }
+  },
+  // 20: add the maniac, a loose-aggressive recreational type.
+  (db) => {
+    const now = new Date().toISOString();
+    const maniac = defaultProfiles(now).find((profile) => profile.id === 'maniac')!;
+    const data = JSON.stringify(maniac);
+    db.prepare('INSERT OR IGNORE INTO opponent_profiles (id, revision, updated_at, data) VALUES (?,1,?,?)').run(maniac.id, now, data);
+    db.prepare('INSERT OR IGNORE INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,1,?,?,?)')
+      .run(maniac.id, now, 'Default assumptions', data);
+  },
 ];
 
 interface StoredAttempt {
@@ -406,7 +430,7 @@ export class Store {
     }
     const profiles = this.tournamentProfiles();
     const tournament = newTournament(id, randomSeed(), config, profiles);
-    const hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    const hand = config.registration?.entry === 'late' ? null : dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
     return this.transaction(() => {
       this.db.prepare('INSERT INTO tournaments (id, revision, updated_at, data) VALUES (?, 1, ?, ?)')
         .run(id, new Date().toISOString(), JSON.stringify(tournament));
@@ -415,15 +439,17 @@ export class Store {
     });
   }
 
-  playTournament(id: string, revision: number, action: HandAction | null): TournamentView {
+  playTournament(id: string, revision: number, action: HandAction | null | 'enter' | 'simulate'): TournamentView {
     const row = this.loadTournament(id);
     if (!row) throw new NotFoundError('Tournament not found.');
     if (row.revision !== revision) throw new ConflictError('The tournament has moved on. Reload the current decision.');
     const { tournament } = row;
     const profiles = this.tournamentProfiles(tournament.profiles);
-    const hand = action
-      ? actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament))
-      : dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    let hand: HandRecord | null = null;
+    if (action === 'enter') hand = enterTournamentLate(tournament, profiles, this.listCharts(), randomSeed());
+    else if (action === 'simulate') simulateRegistrationRounds(tournament, profiles, this.listCharts());
+    else if (action === null) hand = dealTournamentHand(tournament, profiles, this.listCharts(), randomSeed());
+    else hand = actInTournament(tournament, action, profiles, this.tournamentHandCharts(tournament));
     return this.transaction(() => {
       const updated = this.db.prepare('UPDATE tournaments SET revision = ?, updated_at = ?, data = ? WHERE id = ? AND revision = ?')
         .run(revision + 1, new Date().toISOString(), JSON.stringify(tournament), id, revision);
