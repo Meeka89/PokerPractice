@@ -94,21 +94,21 @@ export function DrillHistory() {
       <div className="toolbar"><h1>Drills</h1></div>
 
       <section className="panel">
-        <h2>Random drill</h2>
-        <p className="muted small">Pick a random spot from your available charts and deal any starting hand.</p>
-        <button type="button" className="primary" disabled={randomCharts.length === 0} onClick={startRandom}>Start random drill</button>
-      </section>
-
-      <section className="panel">
-        <h2>Random departure drill</h2>
-        <p className="muted small">
-          {departurePool.length === 0
-            ? 'There are no unreviewed departures with a playable chart.'
-            : 'Retry a random unreviewed hand. A chart-supported answer moves that departure to the archive.'}
-        </p>
-        <button type="button" className="primary" disabled={departurePool.length === 0} onClick={startRandomDeparture}>
-          Start random departure drill
-        </button>
+        <h2>Start a drill</h2>
+        <div className="drill-starts">
+          <div>
+            <button type="button" className="primary" disabled={randomCharts.length === 0} onClick={startRandom}>Random drill</button>
+            <p className="muted small">A random spot from your available charts with any starting hand.</p>
+          </div>
+          <div>
+            <button type="button" className="primary" disabled={departurePool.length === 0} onClick={startRandomDeparture}>Retry a departure</button>
+            <p className="muted small">
+              {departurePool.length === 0
+                ? 'There are no unreviewed departures with a playable chart.'
+                : `Replay one of ${departurePool.length} unreviewed departures. A chart-supported answer moves it to the archive.`}
+            </p>
+          </div>
+        </div>
       </section>
 
       <section className="panel">

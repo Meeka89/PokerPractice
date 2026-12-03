@@ -94,7 +94,6 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
         <h1>Reference charts</h1>
         <span className="spacer" />
         <a href="#/charts/postflop">Postflop charts</a>
-        <button type="button" onClick={() => navigate('/drills')}>Drills</button>
       </div>
       {error && <div className="alert error">Could not load charts: {error}</div>}
 

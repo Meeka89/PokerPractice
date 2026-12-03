@@ -75,42 +75,44 @@ export function TrendsPage() {
   return (
     <div className="trends">
       <div className="toolbar"><h1>Trends</h1></div>
-      <p className="muted">
-        Compares how often you fold, check, call and raise preflop with how often the reference chart would, for the exact hands you held.
-        A trend is flagged when a spot has at least {MIN_DECISIONS} decisions and you took an action at least {MIN_EXCESS} times more or less than the
-        chart&apos;s mix would, by a margin of at least {MIN_Z} standard deviations, so it is unlikely to be chance alone. Results never depend on how a hand turned out.
-      </p>
-      <div className="row wrap" role="radiogroup" aria-label="Sample">
+      <p className="muted">Where your preflop fold, check, call and raise rates differ from the reference chart for the hands you held.</p>
+      <div className="row wrap filter-chips" role="radiogroup" aria-label="Sample">
         {TREND_SAMPLES.map(({ id, label }) => (
-          <label key={id} className="inline">
-            <input type="radio" checked={active === id} onChange={() => choose(id)} /> {label} ({counts.get(id) ?? 0})
-          </label>
+          <button key={id} type="button" role="radio" aria-checked={active === id} className={active === id ? 'chip on' : 'chip'} onClick={() => choose(id)}>
+            {label} <span className="muted">{counts.get(id) ?? 0}</span>
+          </button>
         ))}
       </div>
 
-      <section className="panel">
-        <h2>Sample</h2>
-        <div className="facts">
-          <div className="fact"><span className="fact-label">Decisions compared</span><span className="fact-value">{decisions}</span></div>
-          <div className="fact"><span className="fact-label">Spots</span><span className="fact-value">{trends.length}</span></div>
-          <div className="fact"><span className="fact-label">Flagged spots</span><span className="fact-value">{flagged.length}</span></div>
-          <div className="fact"><span className="fact-label">Not comparable</span><span className="fact-value">{uncovered.length}</span></div>
-          <div className="fact"><span className="fact-label">Dates</span><span className="fact-value">{dates.length ? `${dates[0]} – ${dates.at(-1)}` : '—'}</span></div>
+      <section className="panel" aria-label="Sample">
+        <div className="status-strip">
+          <span><span className="strip-label">Decisions</span><strong>{decisions}</strong></span>
+          <span><span className="strip-label">Spots</span><strong>{trends.length}</strong></span>
+          <span><span className="strip-label">Flagged</span><strong>{flagged.length}</strong></span>
+          <span><span className="strip-label">Not comparable</span><strong>{uncovered.length}</strong></span>
+          <span><span className="strip-label">Dates</span>{dates.length ? `${dates[0]} – ${dates.at(-1)}` : '—'}</span>
         </div>
-        <p className="muted small">{CAVEAT[active]}</p>
-        {uncovered.length > 0 && <UncoveredList uncovered={uncovered} />}
+        <details className="compact-details">
+          <summary>About this sample and how trends are flagged</summary>
+          <p className="muted small">{CAVEAT[active]}</p>
+          <p className="muted small">
+            A trend is flagged when a spot has at least {MIN_DECISIONS} decisions and you took an action at least {MIN_EXCESS} times more or less than the
+            chart&apos;s mix would, by a margin of at least {MIN_Z} standard deviations, so it is unlikely to be chance alone. Results never depend on how a hand turned out.
+          </p>
+          {uncovered.length > 0 && <UncoveredList uncovered={uncovered} />}
+        </details>
       </section>
 
       <section className="panel">
         <h2>Flagged trends</h2>
         {flagged.length === 0
           ? <p className="muted">{decisions === 0 ? 'No compared decisions in this sample yet.' : 'Nothing flagged: no spot shows a gap that chance would not easily explain.'}</p>
-          : flagged.map((trend) => <FindingCard key={trend.key} trend={trend} />)}
+          : flagged.map((trend, i) => <FindingCard key={trend.key} trend={trend} open={i === 0} />)}
       </section>
 
       {trends.length > 0 && (
-        <section className="panel">
-          <h2>All compared spots</h2>
+        <details className="panel">
+          <summary>All compared spots <span className="muted">· {trends.length}</span></summary>
           <div className="coverage-wrap">
             <table className="library">
               <thead><tr><th>Spot</th><th>Decisions</th>{TREND_ACTIONS.map((a) => <th key={a}>{ACTION_LABEL[a]}: you / chart</th>)}<th>Status</th></tr></thead>
@@ -129,14 +131,14 @@ export function TrendsPage() {
               </tbody>
             </table>
           </div>
-        </section>
+        </details>
       )}
     </div>
   );
 }
 
 /** One card per flagged spot. The strongest finding leads; mirror findings (fewer calls when overfolding) are listed under it. */
-function FindingCard({ trend }: { trend: SpotTrend }) {
+function FindingCard({ trend, open }: { trend: SpotTrend; open: boolean }) {
   const [finding, ...related] = trend.findings;
   const toDrill = handsToDrill(trend, finding);
   // One drill link per chart in the spot (for example, one per opener), with the hands behind the finding.
@@ -148,9 +150,24 @@ function FindingCard({ trend }: { trend: SpotTrend }) {
     byChart.set(e.chartId, entry);
   }
   const contributes = (e: TrendEvidence) => addsToGap(e, finding);
-  const rows = [...trend.evidence].sort((a, b) => Number(contributes(b)) - Number(contributes(a)) || (b.date ?? '').localeCompare(a.date ?? ''));
+  const byDate = (a: TrendEvidence, b: TrendEvidence) => (b.date ?? '').localeCompare(a.date ?? '');
+  const gap = trend.evidence.filter(contributes).sort(byDate);
+  const matching = trend.evidence.filter((e) => !contributes(e)).sort(byDate);
+  const row = (e: TrendEvidence, i: number) => (
+    <tr key={i} className={contributes(e) ? 'trend-contributes' : ''}>
+      <td>{e.source.kind === 'hand'
+        ? <a href={replayDecisionHref(e.source.handId, e.source.actionIndex)}>{e.source.label || '(no label)'}</a>
+        : <a href="#/drills">Drill{e.count > 1 ? ` ×${e.count}` : ''}</a>}</td>
+      <td className="nowrap">{e.date ?? 'Unknown'}</td>
+      <td>{e.handClass}{e.depth !== null && e.source.kind === 'hand' ? <span className="muted"> · {formatBB(e.depth)}</span> : null}</td>
+      <td>{ACTION_LABEL[e.action]}</td>
+      <td>{mixText(e.reference)}</td>
+      <td className="small">{e.chartName} rev {e.chartRevision}</td>
+    </tr>
+  );
+  const head = <thead><tr><th>Decision</th><th>Date</th><th>Hand</th><th>You</th><th>Chart for this hand</th><th>Reference</th></tr></thead>;
   return (
-    <details className="observed-report trend-card" open>
+    <details className="observed-report trend-card" open={open}>
       <summary><strong>{finding.title}</strong> <span className="badge badge-invalid">{finding.direction === 'more' ? '+' : '−'}{one(Math.abs(finding.comparison.excess))} {ACTION_LABEL[finding.action].toLowerCase()}s</span></summary>
       <p><strong>Why it was flagged.</strong> {finding.why}</p>
       {related.length > 0 && (
@@ -170,28 +187,21 @@ function FindingCard({ trend }: { trend: SpotTrend }) {
           </a>
         ))}
       </div>
-      <h3 className="street-heading">Contributing decisions</h3>
-      <div className="coverage-wrap">
-        <table className="library">
-          <thead><tr><th>Decision</th><th>Date</th><th>Hand</th><th>You</th><th>Chart for this hand</th><th>Reference</th></tr></thead>
-          <tbody>
-            {rows.map((e, i) => (
-              <tr key={i} className={contributes(e) ? 'trend-contributes' : ''}>
-                <td>{e.source.kind === 'hand'
-                  ? <a href={replayDecisionHref(e.source.handId, e.source.actionIndex)}>{e.source.label || '(no label)'}</a>
-                  : <a href="#/drills">Drill{e.count > 1 ? ` ×${e.count}` : ''}</a>}</td>
-                <td className="nowrap">{e.date ?? 'Unknown'}</td>
-                <td>{e.handClass}{e.depth !== null && e.source.kind === 'hand' ? <span className="muted"> · {formatBB(e.depth)}</span> : null}</td>
-                <td>{ACTION_LABEL[e.action]}{contributes(e) ? ' ◀' : ''}</td>
-                <td>{mixText(e.reference)}</td>
-                <td className="small">{e.chartName} rev {e.chartRevision}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="muted small">◀ marks the decisions that make up the gap. Decisions that match the chart are listed too, since the comparison uses them all.</p>
-      <h3 className="street-heading">By starting hand</h3>
+      <h3 className="street-heading">Decisions behind the gap · {gap.length}</h3>
+      {gap.length > 0 ? <div className="coverage-wrap">
+        <table className="library">{head}<tbody>{gap.map(row)}</tbody></table>
+      </div> : <p className="muted small">No decision adds to the gap.</p>}
+      <p className="muted small">These are the hands where you {finding.direction === 'more'
+        ? `chose to ${finding.action} although the chart does not always ${finding.action}`
+        : `did not ${finding.action} although the chart ${finding.action}s some or all of the time`}.</p>
+      {matching.length > 0 && <details className="compact-details">
+        <summary>{matching.length} other {matching.length === 1 ? 'decision' : 'decisions'} in this spot, also counted in the comparison</summary>
+        <div className="coverage-wrap">
+          <table className="library">{head}<tbody>{matching.map(row)}</tbody></table>
+        </div>
+      </details>}
+      <details className="compact-details">
+        <summary>By starting hand</summary>
       <div className="coverage-wrap">
         <table className="library">
           <thead><tr><th>Hand</th><th>Decisions</th><th>You</th><th>Chart mix</th></tr></thead>
@@ -207,6 +217,7 @@ function FindingCard({ trend }: { trend: SpotTrend }) {
           </tbody>
         </table>
       </div>
+      </details>
     </details>
   );
 }

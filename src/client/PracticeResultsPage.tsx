@@ -108,7 +108,7 @@ export function PracticeResultsPage() {
 
   return (
     <div>
-      <div className="toolbar"><h1>Practice results</h1><span className="spacer" /><a href="#/observed">Observed play</a></div>
+      <div className="toolbar"><h1>Practice results</h1></div>
       <section className="panel">
         <div className="form-grid">
           <label>Practice sample

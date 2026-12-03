@@ -88,7 +88,7 @@ export function ObservedPage() {
 
   return (
     <div>
-      <div className="toolbar"><h1>Observed play</h1><span className="spacer" /><a href="#/practice-results">Practice results</a><a href="#/drills">Drill agreement</a></div>
+      <div className="toolbar"><h1>Observed play</h1></div>
       <section className="panel">
         <div className="form-grid">
           <label>Sample
@@ -107,11 +107,16 @@ export function ObservedPage() {
               {positions.sort(sortPos).map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
-          <label>Min depth (BB)<input type="number" min="0" step="0.01" value={f.minDepth} onChange={(e) => set({ minDepth: e.target.value })} placeholder="any" /></label>
-          <label>Max depth (BB)<input type="number" min="0" step="0.01" value={f.maxDepth} onChange={(e) => set({ maxDepth: e.target.value })} placeholder="any" /></label>
-          <label>From date<input type="date" value={f.after} onChange={(e) => set({ after: e.target.value })} /></label>
-          <label>Through date<input type="date" value={f.before} onChange={(e) => set({ before: e.target.value })} /></label>
         </div>
+        <details className="compact-details">
+          <summary>Stack depth and dates{f.minDepth || f.maxDepth || f.after || f.before ? ' · filtered' : ''}</summary>
+          <div className="form-grid">
+            <label>Min depth (BB)<input type="number" min="0" step="0.01" value={f.minDepth} onChange={(e) => set({ minDepth: e.target.value })} placeholder="any" /></label>
+            <label>Max depth (BB)<input type="number" min="0" step="0.01" value={f.maxDepth} onChange={(e) => set({ maxDepth: e.target.value })} placeholder="any" /></label>
+            <label>From date<input type="date" value={f.after} onChange={(e) => set({ after: e.target.value })} /></label>
+            <label>Through date<input type="date" value={f.before} onChange={(e) => set({ before: e.target.value })} /></label>
+          </div>
+        </details>
         {filterError && <p className="field-error" role="alert">{filterError}</p>}
         <p className="muted small">{contributingIds.size} {contributingIds.size === 1 ? 'hand' : 'hands'} in this sample.
           {sampleDates.length > 0 && ` Recorded dates ${sampleDates[0]}${sampleDates.at(-1) === sampleDates[0] ? '' : ` through ${sampleDates.at(-1)}`}.`}

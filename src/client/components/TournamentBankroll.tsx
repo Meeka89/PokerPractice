@@ -53,29 +53,36 @@ export function TournamentBankroll({ entries, buyIn }: { entries: TournamentSumm
   const targetBuyIns = settings?.targetBuyIns ?? null;
   const targetPrice = available !== null && targetBuyIns !== null ? available / BigInt(targetBuyIns) : null;
 
-  return <section className="panel">
-    <h2>Simulated tournament bankroll</h2>
-    {totals && <div className="facts">
-      <div className="fact"><span className="fact-label">Available balance</span><strong>{balance === null ? 'Set opening balance' : money(balance)}</strong></div>
-      <div className="fact"><span className="fact-label">Finished-event ROI</span><strong>{totals.roi === null ? '—' : percentage.format(totals.roi)}</strong></div>
-      <div className="fact"><span className="fact-label">Finished-event profit</span><strong>{money(totals.profit)}</strong></div>
-      <div className="fact"><span className="fact-label">Prizes</span><strong>{money(totals.prizes)}</strong></div>
-      <div className="fact"><span className="fact-label">Buy-ins paid</span><strong>{money(totals.spent)}</strong></div>
-      <div className="fact"><span className="fact-label">Active entries</span><strong>{totals.active} · {money(totals.activeBuyIns)}</strong></div>
-      <div className="fact"><span className="fact-label">Cash rate</span><strong>{totals.cashed} of {totals.finished}{totals.finished ? ` · ${percentage.format(totals.cashed / totals.finished)}` : ''}</strong></div>
+  const short = targetBuyIns !== null && entriesCovered !== null && entriesCovered < BigInt(targetBuyIns);
+  return <section className="panel" aria-label="Simulated tournament bankroll">
+    {totals && <div className="status-strip">
+      <span><span className="strip-label">Bankroll</span><strong>{balance === null ? 'Not set' : money(balance)}</strong></span>
+      <span><span className="strip-label">ROI</span><strong>{totals.roi === null ? '—' : percentage.format(totals.roi)}</strong></span>
+      <span><span className="strip-label">Profit</span><strong>{money(totals.profit)}</strong></span>
+      <span><span className="strip-label">Cashed</span><strong>{totals.cashed} of {totals.finished}{totals.finished ? ` · ${percentage.format(totals.cashed / totals.finished)}` : ''}</strong></span>
+      {entriesCovered !== null && <span className={short ? 'status-partial' : 'muted'}>
+        Covers {entriesCovered.toLocaleString()} {entriesCovered === 1n ? 'entry' : 'entries'} at {money(entryPrice!)}
+      </span>}
     </div>}
-    {entriesCovered !== null && <p className={targetBuyIns !== null && entriesCovered < BigInt(targetBuyIns) ? 'status-partial' : 'muted'}>
-      Your balance covers {entriesCovered.toLocaleString()} entries at {money(entryPrice!)}.
-      {targetBuyIns !== null && ` Your ${targetBuyIns.toLocaleString()}-buy-in target supports a maximum entry of ${money(targetPrice!)}.`}
-    </p>}
-    <p className="small muted">The opening balance applies to all saved tournaments. ROI uses completed buy-ins and prizes.</p>
-    {settings && <form onSubmit={save} aria-busy={busy}>
-      <div className="form-grid">
-        <label>Opening bankroll ($)<input inputMode="decimal" value={opening} onChange={(event) => setOpening(event.target.value)} disabled={busy} /></label>
-        <label>Target buy-ins<input inputMode="numeric" value={target} onChange={(event) => setTarget(event.target.value)} disabled={busy} /></label>
-      </div>
-      <button type="submit" disabled={busy}>Save bankroll settings</button> {status && <span role="status" className="muted">{status}</span>}
-    </form>}
+    <details className="compact-details" open={settings !== null && settings.opening === null}>
+      <summary>Bankroll details and settings</summary>
+      {totals && <div className="facts">
+        <div className="fact"><span className="fact-label">Prizes</span><strong>{money(totals.prizes)}</strong></div>
+        <div className="fact"><span className="fact-label">Buy-ins paid</span><strong>{money(totals.spent)}</strong></div>
+        <div className="fact"><span className="fact-label">Active entries</span><strong>{totals.active} · {money(totals.activeBuyIns)}</strong></div>
+      </div>}
+      {targetBuyIns !== null && targetPrice !== null && <p className={short ? 'status-partial' : 'muted'}>
+        Your {targetBuyIns.toLocaleString()}-buy-in target supports a maximum entry of {money(targetPrice)}.
+      </p>}
+      <p className="small muted">The opening balance applies to all saved tournaments. ROI and profit use finished events’ buy-ins and prizes.</p>
+      {settings && <form onSubmit={save} aria-busy={busy}>
+        <div className="form-grid">
+          <label>Opening bankroll ($)<input inputMode="decimal" value={opening} onChange={(event) => setOpening(event.target.value)} disabled={busy} /></label>
+          <label>Target buy-ins<input inputMode="numeric" value={target} onChange={(event) => setTarget(event.target.value)} disabled={busy} /></label>
+        </div>
+        <button type="submit" disabled={busy}>Save bankroll settings</button> {status && <span role="status" className="muted">{status}</span>}
+      </form>}
+    </details>
     {error && <p role="alert" className="field-error">{error}</p>}
   </section>;
 }

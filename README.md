@@ -28,6 +28,10 @@ For development, `npm run dev` runs the server with auto-restart plus the Vite d
 
 The server listens on 127.0.0.1 only. To use a different port, set `POKER_PORT`.
 
+## Finding your way around
+
+The header has three sections. **Play** holds the cash table, **Tournaments**, **ICM practice**, and **Results**. **Study** holds **Charts**, **Drills**, and **Trends**. **Records** holds the **Hands** library, **Observed play**, **Opponents**, and **Presets**. The open section's pages show as tabs under the header. The **Hands** library filters by logged, practice, and tournament hands and shows 50 at a time. Open a hand by its name; its replay has **Copy hand**. **Trends** opens the first flagged spot and lists the decisions behind each gap; the matching decisions, the per-hand table, and the list of all compared spots are folded. **Observed play** keeps stack depth and date filters under **Stack depth and dates**.
+
 ## Where data lives
 
 Logged hands and one-off practice hands are recorded in hundredths of a big blind. Tournament event hands keep whole chips and the blind level for each hand. Hands, tournaments, presets, reference charts, opponent profiles, and drill history are in one SQLite file:
@@ -74,21 +78,25 @@ With **Allow late registration**, the opening field registers before the first h
 
 The prize pool grows by the buy-in less the fee for every entry. As in real multi-table events, the number of paid places follows the field: 15% of the entries, rounded up, so late entries add paid places as well as prize money. Single tables pay like sit-and-gos: winner takes all up to five entries, two places for 6–8, and at least three from 9. Shares fall steeply at the top and flatten toward the minimum cash, with each place's share proportional to 1 / (place + 0.5). Twenty entries pay three places at about 49/30/21%, 21 entries pay four, and 70 entries pay eleven with about 27% to first and about two buy-ins for the minimum cash. The setup form previews the payouts for the opening field and for the fewest and most late entries. The entry count, places paid, pool, and payouts lock at the end of the selected level. If you bust before the cutoff, simulate the remaining registration rounds to confirm your place and prize. Reloading keeps the same registration progress. Turn off late registration for a fixed field, which pays the same standard structure for its size. Players eliminated at different tables in the same round tie and split their prizes.
 
-Set an **Opening bankroll** and an optional **Target buy-ins** on the tournament page. The available simulated balance subtracts the buy-ins for saved events and adds prizes as those events finish. Finished-event ROI divides finished-event profit by those events' buy-ins. The selected buy-in shows how many entries the available balance covers.
+After you are eliminated, or if you missed registration, **Play out the rest of the field** finishes the event without you. The other tables keep playing seeded rounds with rising blinds, through any remaining late registration, until one player holds every chip. Every place and prize is then settled and saved. This works for single-table events and for events saved before the button existed. If an event has too few blind levels to finish within 5,000 rounds, it stops with a message and nothing is saved.
 
-**Start random tournament** deals unequal stacks from the total starting chip pool and picks an opening button. It uses the selected field size, blind schedule, payouts, and opponent setting. With **Mix for the buy-in**, opponent types are dealt for the event. Saved random tournaments resume with the same stacks, cards, and progress.
+The tournaments page opens with a one-line bankroll summary. Set an **Opening bankroll** and an optional **Target buy-ins** under **Bankroll details and settings**. The available simulated balance subtracts the buy-ins for saved events and adds prizes as those events finish. Finished-event ROI divides finished-event profit by those events' buy-ins. The selected buy-in shows how many entries the available balance covers.
+
+The **New tournament** form shows the structure, field size, buy-in, and opponents, with a one-line summary of the seating, late registration, and payouts. The name, starting stack, late registration, payout preview, and blind schedule sit under **Customize**. Unfinished events are listed under **In progress**; **Past tournaments** shows the latest eight, with **Show all** for the rest.
+
+Tick **Random stacks** before **Start tournament** to deal unequal stacks from the total starting chip pool and picks an opening button. It uses the selected field size, blind schedule, payouts, and opponent setting. With **Mix for the buy-in**, opponent types are dealt for the event. Saved random tournaments resume with the same stacks, cards, and progress.
 
 With three to five players, the app can use the six-max preflop charts for the seats nearest the button. The first player to act is BTN three-handed, CO four-handed, and HJ five-handed in a standard deal. The review names the six-max reference when it uses one. It explains the coverage gap when the button or small blind is vacant, since the standard charts assume those positions are filled.
 
 Your decision and the tournament state are saved after each action. **Deal next hand** carries forward the exact chip stacks, removes busted players, and moves to the next level when due. Single-table events use a moving button at multiway tables. The big blind advances when play becomes heads-up. Simultaneous eliminations at one table are ranked by the stacks at the start of the hand. Equal ranks split the affected prizes, with any extra cent assigned in seat order. [Poker TDA heads-up rule](https://www.pokertda.com/view-poker-tda-rules/)
 
-The chip leaderboard, average stack, and smallest active stack update after each settled hand. The event ends when you bust or win. In **Tournament review**, **Biggest losses by chips** lists losing hands in order and links each one to its replay. The list shows the loss in chips and BB at that hand’s level. The review also links to chart departures and postflop calls with negative modeled chip EV. **Copy winning hands** and **Copy losing hands** copy the selected completed hand histories with their recorded reviews for pasting into ChatGPT.
+A status line above the table shows the level and blinds, the next increase, players left, the average stack, your seat, and late registration. **Event details** holds the chips in play, the smallest stack, table and entry counts, and the payouts. The chip leaderboard and the list of tournament hands are collapsed while you play; the leaderboard's heading shows your rank. These update after each settled hand. The event ends when you bust or win. In **Tournament review**, **Biggest losses by chips** lists losing hands in order and links each one to its replay. The list shows the loss in chips and BB at that hand’s level. The review also links to chart departures and postflop calls with negative modeled chip EV. **Copy winning hands** and **Copy losing hands** copy the selected completed hand histories with their recorded reviews for pasting into ChatGPT.
 
 Open **MTT registration preview** from **Tournaments** to step through regular registration and late entries. Set the field counts, buy-in, fee, and final late-registration level. Each entry adds the buy-in less the fee to the prize pool. At the end of the final late level, entries close and the pool locks. Reloading the preview in the same tab keeps the current phase and remaining arrivals.
 
 ## Final-table ICM practice
 
-Open **Play → Final-table ICM practice** with seven players remaining. Use **Decision spot** to face a button shove in the big blind or to shove or fold from the small blind after everyone folds. Edit the stacks, blinds, ante, cards, opponent range, and payouts. In the small-blind spot, the review shows how often the big blind folds and how each response contributes to the value of shoving.
+Open **Play → ICM practice** with seven players remaining. Use **Decision spot** to face a button shove in the big blind or to shove or fold from the small blind after everyone folds. **Your decision** comes first. Edit the stacks, blinds, ante, cards, and opponent range under **Spot setup**, and the prizes under **Payouts**. In the small-blind spot, the review shows how often the big blind folds and how each response contributes to the value of shoving.
 
 The review compares chip EV in BB and expected prize money in dollars. **Winner takes all** keeps the same prize pool and puts it all in first place. Enter a zero prize for any unpaid place. The most recent 50 decisions can be reopened with the original spot, assumptions, and review.
 
@@ -140,7 +148,7 @@ Open **Charts → Postflop charts** for board-specific examples of continuation 
 
 ## Practice results
 
-Open **Practice results** from **Play** or **Observed play**. Separate fresh deals from targeted practice and filter cash or tournaments. The graph accumulates net big blinds over completed hands with a known result, in deal order. Select a graph point to open its replay. The hand slider also lets you inspect points and open a replay with the keyboard.
+Open **Play → Results**. Separate fresh deals from targeted practice and filter cash or tournaments. The graph accumulates net big blinds over completed hands with a known result, in deal order. Select a graph point to open its replay. The hand slider also lets you inspect points and open a replay with the keyboard.
 
 Use **Practice sample** to compare random and custom deals separately. The graph shows how often you sat in a blind and how much you posted. **Actual net** includes those costs. **After forced posts** starts each hand from your stack after posting blinds and antes, and uses that same starting point for both lines.
 

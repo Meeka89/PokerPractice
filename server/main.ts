@@ -104,7 +104,7 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
         if (resource === 'tournaments' && id && !sub && method === 'POST') {
           const body = (await readJson(req)) as { revision?: unknown; action?: unknown } | null;
           if (typeof body?.revision !== 'number' || !Number.isSafeInteger(body.revision) ||
-              (body.action !== null && body.action !== 'enter' && body.action !== 'simulate' && !isHandAction(body.action))) {
+              (body.action !== null && body.action !== 'enter' && body.action !== 'simulate' && body.action !== 'playout' && !isHandAction(body.action))) {
             return send(res, 400, { error: 'Provide the current tournament revision and a valid action.' });
           }
           return send(res, 200, store.playTournament(id, body.revision, body.action));

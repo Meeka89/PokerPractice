@@ -4,7 +4,7 @@ import { defaultProfiles } from './opponents.ts';
 import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
-import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, fieldMix, MAX_FIELD, MTT_DEFAULTS, newTournament, presetLevels,
+import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, fieldMix, HYPER_DEFAULTS, MAX_FIELD, MTT_DEFAULTS, newTournament, playOutTournament, presetLevels,
   simulateRegistrationRounds, STRUCTURE_PRESETS, tournamentConfigProblem, tournamentView, type StructurePreset, type Tournament, type TournamentProfiles } from './tournament.ts';
 import { standardPayouts } from './tournamentRegistration.ts';
 import { physicalSeatNumbers, prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
@@ -518,5 +518,82 @@ describe('opponent mix by buy-in', () => {
   it('keeps the even draw for events saved without a buy-in mix', () => {
     const types = newTournament('legacy-mix', 8, MTT_DEFAULTS, profiles).players.slice(1).map((player) => player.type);
     expect(new Set(types)).toEqual(new Set(['regular', 'unknown', 'rookie']));
+  });
+});
+
+describe('playing out the field after the hero is out', () => {
+  // The hero moves all in at every decision, so the event reaches a bustout quickly.
+  function bustHero(event: Tournament) {
+    for (let round = 0; round < 400 && event.players[0].stack > 0 && event.players.filter((player) => player.stack > 0).length > 1; round++) {
+      let settled = dealTournamentHand(event, profiles, [], 0);
+      for (let i = 0; !settled && i < 20; i++) {
+        const { next } = replayHand(event.current!.sim.hand);
+        if (!next) break;
+        settled = actInTournament(event, next.canAggress ? { seat: next.seat, type: next.aggressive, to: next.maxTo! }
+          : { seat: next.seat, type: next.canCheck ? 'check' : 'call' }, profiles, []);
+      }
+    }
+    expect(event.players[0].stack).toBe(0);
+  }
+  // Every entrant has a place, tied places hold as many players as they say, and the places run from 1 without gaps.
+  function expectSettled(event: Tournament, pool: number, entrants = event.players) {
+    const finishes = entrants.map((player) => player.finish!);
+    expect(finishes.every(Boolean)).toBe(true);
+    expect(event.players.filter((player) => player.stack > 0)).toHaveLength(1);
+    const counts = new Map<number, number>();
+    for (const { place } of finishes) counts.set(place, (counts.get(place) ?? 0) + 1);
+    let expected = 1;
+    for (const place of [...counts.keys()].sort((a, b) => a - b)) {
+      expect([place, finishes.find((finish) => finish.place === place)!.tied]).toEqual([expected, counts.get(place)]);
+      expected += counts.get(place)!;
+    }
+    expect(expected - 1).toBe(entrants.length);
+    expect(finishes.reduce((total, finish) => total + finish.prize, 0)).toBe(pool);
+  }
+
+  it('finishes a multi-table event through late registration, pays the locked pool and repeats from the same saved state', () => {
+    const stack = STRUCTURE_PRESETS.hyper.stack;
+    const event = newTournament('play-out-mtt', 4, { ...liveConfig, stacks: Array<number>(21).fill(stack), levels: presetLevels('hyper'),
+      registration: { ...liveConfig.registration, lateStack: stack } }, profiles);
+    bustHero(event);
+    expect(() => playOutTournament(structuredClone(event), profiles, [])).not.toThrow();
+    const saved = structuredClone(event);
+    playOutTournament(event, profiles, []);
+    const view = tournamentView(event, 1);
+    expect(view.registration).toMatchObject({ phase: 'closed', entries: 29 });
+    expect(event.players.reduce((total, player) => total + player.stack, 0)).toBe(29 * stack);
+    expectSettled(event, view.registration!.prizePool);
+    playOutTournament(saved, profiles, []);
+    expect(saved).toEqual(event);
+    expect(() => playOutTournament(event, profiles, [])).toThrow('The tournament is already over.');
+  });
+
+  it('keeps the blinds rising in a fixed field and settles every place without changing the hero’s', () => {
+    const config = { ...MTT_DEFAULTS, stacks: Array<number>(10).fill(STRUCTURE_PRESETS.hyper.stack), levels: presetLevels('hyper'), payouts: [1000, 600, 400, 0, 0, 0, 0, 0, 0, 0] };
+    const event = newTournament('play-out-fixed', 1, config, profiles);
+    expect(event.field?.tables).toHaveLength(2);
+    bustHero(event);
+    const heroFinish = structuredClone(event.players[0].finish);
+    playOutTournament(event, profiles, []);
+    expect(event.players[0].finish).toEqual(heroFinish);
+    expect(event.playedOut).toBeGreaterThan(0);
+    expect(tournamentView(event, 1).level).toBeGreaterThan(event.current!.level + 1);
+    expectSettled(event, 2000);
+  });
+
+  it('finishes a single-table event and lets a watcher who missed registration see the result', () => {
+    const single = newTournament('play-out-single', 3, HYPER_DEFAULTS, profiles);
+    expect(single.field).toBeUndefined();
+    expect(() => playOutTournament(single, profiles, [])).toThrow('You can play out the field after you’re eliminated.');
+    bustHero(single);
+    playOutTournament(single, profiles, []);
+    expectSettled(single, 1400);
+
+    const missed = newTournament('play-out-missed', 6, { ...liveConfig, levels: presetLevels('hyper'),
+      registration: { ...liveConfig.registration, entry: 'late' } }, profiles);
+    expect(() => playOutTournament(missed, profiles, [])).toThrow('You can play out the field after you’re eliminated.');
+    while (tournamentView(missed, 1).registration!.phase === 'late') simulateRegistrationRounds(missed, profiles, []);
+    playOutTournament(missed, profiles, []);
+    expectSettled(missed, tournamentView(missed, 1).registration!.prizePool, missed.players.slice(1));
   });
 });
