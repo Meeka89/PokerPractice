@@ -30,7 +30,7 @@ The server listens on 127.0.0.1 only. To use a different port, set `POKER_PORT`.
 
 ## Finding your way around
 
-The header has three sections. **Play** holds the cash table, **Tournaments**, **ICM practice**, and **Results**. **Study** holds **Charts**, **Drills**, and **Trends**. **Records** holds the **Hands** library, **Observed play**, **Opponents**, and **Presets**. The open section's pages show as tabs under the header. The **Hands** library filters by logged, practice, and tournament hands and shows 50 at a time. Open a hand by its name; its replay has **Copy hand**.
+The header has three sections. **Play** holds the cash table, **Tournaments**, **ICM practice**, and **Results**. **Study** holds **Charts**, **Drills**, and **Trends**. **Records** holds the **Hands** library, **Observed play**, **Opponents**, and **Presets**. The open section's pages show as tabs under the header. The **Hands** library filters by logged, practice, and tournament hands and shows 50 at a time. Open a hand by its name; its replay has **Copy hand**. **Trends** opens the first flagged spot and lists the decisions behind each gap; the matching decisions, the per-hand table, and the list of all compared spots are folded. **Observed play** keeps stack depth and date filters under **Stack depth and dates**.
 
 ## Where data lives
 
@@ -96,7 +96,7 @@ Open **MTT registration preview** from **Tournaments** to step through regular r
 
 ## Final-table ICM practice
 
-Open **Play → ICM practice** with seven players remaining. Use **Decision spot** to face a button shove in the big blind or to shove or fold from the small blind after everyone folds. Edit the stacks, blinds, ante, cards, opponent range, and payouts. In the small-blind spot, the review shows how often the big blind folds and how each response contributes to the value of shoving.
+Open **Play → ICM practice** with seven players remaining. Use **Decision spot** to face a button shove in the big blind or to shove or fold from the small blind after everyone folds. **Your decision** comes first. Edit the stacks, blinds, ante, cards, and opponent range under **Spot setup**, and the prizes under **Payouts**. In the small-blind spot, the review shows how often the big blind folds and how each response contributes to the value of shoving.
 
 The review compares chip EV in BB and expected prize money in dollars. **Winner takes all** keeps the same prize pool and puts it all in first place. Enter a zero prize for any unpaid place. The most recent 50 decisions can be reopened with the original spot, assumptions, and review.
 
@@ -148,7 +148,7 @@ Open **Charts → Postflop charts** for board-specific examples of continuation 
 
 ## Practice results
 
-Open **Play → Results**, or **Practice results** from **Observed play**. Separate fresh deals from targeted practice and filter cash or tournaments. The graph accumulates net big blinds over completed hands with a known result, in deal order. Select a graph point to open its replay. The hand slider also lets you inspect points and open a replay with the keyboard.
+Open **Play → Results**. Separate fresh deals from targeted practice and filter cash or tournaments. The graph accumulates net big blinds over completed hands with a known result, in deal order. Select a graph point to open its replay. The hand slider also lets you inspect points and open a replay with the keyboard.
 
 Use **Practice sample** to compare random and custom deals separately. The graph shows how often you sat in a blind and how much you posted. **Actual net** includes those costs. **After forced posts** starts each hand from your stack after posting blinds and antes, and uses that same starting point for both lines.
 

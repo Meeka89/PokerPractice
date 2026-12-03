@@ -11,6 +11,7 @@ import { api } from './api.ts';
 import { AnimationSpeedControl, DealPreview } from './components/TableMotion.tsx';
 
 const PLACES = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th'];
+const RECENT_ATTEMPTS = 8;
 const moneyText = (cents: number) => (cents / 100).toFixed(2);
 const percent = (fraction: number) => (fraction * 100).toFixed(1) + '%';
 
@@ -99,6 +100,7 @@ function IcmComparison({ review, choice }: { review: IcmReview; choice: IcmChoic
 export default function IcmPracticePage() {
   const [form, setForm] = useState(() => toForm(FINAL_TABLE_PRACTICE));
   const [choice, setChoice] = useState<IcmChoice | null>(null);
+  const [showAllAttempts, setShowAllAttempts] = useState(false);
   const [restored, setRestored] = useState<IcmAttempt | null>(null);
   const [attempts, setAttempts] = useState<IcmAttempt[]>([]);
   const [historyError, setHistoryError] = useState('');
@@ -140,6 +142,8 @@ export default function IcmPracticePage() {
     : reviewIcmSpot(input);
   const review = restored?.review ?? result.review;
   const pool = input.payouts.every((payout) => payout !== null) ? input.payouts.reduce((sum, payout) => sum + payout, 0) : 0;
+  const paidCount = input.payouts.filter((payout) => payout !== null && payout > 0).length;
+  const paidSummary = pool > 0 && Number.isSafeInteger(pool) ? `${paidCount} ${paidCount === 1 ? 'place' : 'places'} paid from ${formatDollars(pool)}` : 'enter the prizes';
 
   function selectSpot(mode: IcmMode) {
     const spot = toForm(mode === 'shove' ? SMALL_BLIND_PRACTICE : FINAL_TABLE_PRACTICE);
@@ -199,7 +203,29 @@ export default function IcmPracticePage() {
         ? 'Seven players remain. Everyone folds to you in the small blind, with only the big blind left to act.'
         : 'Seven players remain. UTG through CO fold, the button shoves, and the small blind folds. You close the action in the big blind.'}</p>
       <section className="panel">
-        <h2>Starting stacks (BB)</h2>
+        <h2>Your decision</h2>
+        {review && (
+          <div className="facts">
+            <div className="fact"><span className="fact-label">Your hand</span><DealPreview cards={input.hero} deal={input.dealSeed ?? form.mode} /></div>
+            {review.mode === 'shove'
+              ? <div className="fact"><span className="fact-label">Shove to</span>{formatBB(review.raiseTo)}</div>
+              : <div className="fact"><span className="fact-label">To call</span>{formatBB(review.price)}</div>}
+            <div className="fact"><span className="fact-label">Pot if called</span>{formatBB(review.pot)}</div>
+          </div>
+        )}
+        {result.error && <p role="status" className="field-error">{result.error}</p>}
+        <div className="toolbar">
+          <button type="button" className="primary" disabled={busy || !result.review} onClick={() => void answer(form.mode)}>{aggressiveAction}</button>
+          <button type="button" disabled={busy || !result.review} onClick={() => void answer('fold')}>Fold</button>
+          <button type="button" disabled={busy} onClick={dealNewSpot}>New spot</button>
+          {choice && <button type="button" disabled={busy} onClick={() => { setChoice(null); setRestored(null); setSaveStatus(''); }}>Hide review</button>}
+          <span role="status" className="muted">{saveStatus}</span>
+        </div>
+      </section>
+      {choice && review && <IcmComparison review={review} choice={choice} />}
+      <details className="panel">
+        <summary>Spot setup <span className="muted">· stacks, blinds, your cards and the {shove ? 'calling' : 'shove'} range</span></summary>
+        <h3 className="small">Starting stacks (BB)</h3>
         <div className="form-grid">
           {ICM_POSITIONS.map((pos, index) => (
             <label key={pos}>{pos === heroPosition ? pos + ' (you)' : pos}
@@ -226,11 +252,10 @@ export default function IcmPracticePage() {
           Try <code>66+, A9s+, ATo+, KQs:50</code>. A weight of 50 uses that hand half the time.
           {shove && <> Use <code>none</code> for always fold or <code>all</code> for always call.</>}
         </small>
-      </section>
-      <section className="panel">
-        <div className="toolbar">
-          <h2>Payouts ($)</h2>
-          <span className="spacer" />
+      </details>
+      <details className="panel">
+        <summary>Payouts <span className="muted">· {paidSummary}</span></summary>
+        <div className="row wrap">
           <button type="button" disabled={busy} onClick={() => edit({ payouts: toForm(FINAL_TABLE_PRACTICE).payouts })}>Example payouts</button>
           <button type="button" disabled={busy || pool <= 0 || !Number.isSafeInteger(pool)}
             onClick={() => edit({ payouts: [moneyText(pool), ...PLACES.slice(1).map(() => '0')] })}>Winner takes all</button>
@@ -241,29 +266,8 @@ export default function IcmPracticePage() {
               onChange={(e) => edit({ payouts: form.payouts.map((value, i) => i === index ? e.target.value : value) })} /></label>
           ))}
         </div>
-      </section>
-      <section className="panel">
-        <h2>Your decision</h2>
-        {review && (
-          <div className="facts">
-            <div className="fact"><span className="fact-label">Your hand</span><DealPreview cards={input.hero} deal={input.dealSeed ?? form.mode} /></div>
-            {review.mode === 'shove'
-              ? <div className="fact"><span className="fact-label">Shove to</span>{formatBB(review.raiseTo)}</div>
-              : <div className="fact"><span className="fact-label">To call</span>{formatBB(review.price)}</div>}
-            <div className="fact"><span className="fact-label">Pot if called</span>{formatBB(review.pot)}</div>
-          </div>
-        )}
-        {result.error && <p role="status" className="field-error">{result.error}</p>}
-        <div className="toolbar">
-          <button type="button" className="primary" disabled={busy || !result.review} onClick={() => void answer(form.mode)}>{aggressiveAction}</button>
-          <button type="button" disabled={busy || !result.review} onClick={() => void answer('fold')}>Fold</button>
-          <button type="button" disabled={busy} onClick={dealNewSpot}>New spot</button>
-          {choice && <button type="button" disabled={busy} onClick={() => { setChoice(null); setRestored(null); setSaveStatus(''); }}>Hide review</button>}
-          <span role="status" className="muted">{saveStatus}</span>
-        </div>
-      </section>
-      {choice && review && <IcmComparison review={review} choice={choice} />}
-      <p className="muted">ICM estimates payout equity from current stacks and prizes. Showdown odds use {review?.reference.trials.toLocaleString() ?? '200,000'} simulated deals with your cards and the entered {shove ? 'calling' : 'shove'} frequencies. Folded cards are unknown. The example range and prizes are editable assumptions.</p>
+      </details>
+      <p className="muted small">ICM estimates payout equity from current stacks and prizes. Showdown odds use {review?.reference.trials.toLocaleString() ?? '200,000'} simulated deals with your cards and the entered {shove ? 'calling' : 'shove'} frequencies. Folded cards are unknown. The example range and prizes are editable assumptions.</p>
       {(attempts.length > 0 || historyError) && (
         <section className="panel">
           <h2>Recent decisions</h2>
@@ -271,7 +275,7 @@ export default function IcmPracticePage() {
           <table className="library">
             <thead><tr><th scope="col">Saved</th><th scope="col">Spot</th><th scope="col">Hero hand</th><th scope="col">Choice</th><th scope="col">Payout EV</th><th scope="col">Review</th></tr></thead>
             <tbody>
-              {attempts.map((attempt) => <tr key={attempt.id}>
+              {(showAllAttempts ? attempts : attempts.slice(0, RECENT_ATTEMPTS)).map((attempt) => <tr key={attempt.id}>
                 <td>{new Date(attempt.savedAt).toLocaleString()}</td><td>{attempt.input.mode === 'shove' ? 'SB shove or fold' : 'BB vs button shove'}</td>
                 <td>{attempt.input.hero.map(cardLabel).join(' ')}</td><td>{attempt.choice}</td>
                 <td>{attempt.review.prize ? verdict(attempt.review.prize, attempt.input.mode === 'shove' ? 'Shove' : 'Call', (cents) => formatDollars(Math.round(cents))) : 'Pending'}</td>
@@ -284,6 +288,9 @@ export default function IcmPracticePage() {
               </tr>)}
             </tbody>
           </table>
+          {attempts.length > RECENT_ATTEMPTS && <button type="button" className="link-button" onClick={() => setShowAllAttempts(!showAllAttempts)}>
+            {showAllAttempts ? 'Show recent only' : `Show all ${attempts.length}`}
+          </button>}
         </section>
       )}
     </>

@@ -207,7 +207,6 @@ export function DrillPage({ chartId }: { chartId: string }) {
         <span className="spacer" />
         <span className="muted">Chart revision {rev.revision}</span>
         <button type="button" onClick={() => navigate(`/charts/${chart.id}`)}>Open chart</button>
-        <button type="button" onClick={() => navigate('/drills')}>Drill history</button>
       </div>
       <p className="muted">{spotLabel(chart.spot)}</p>
       {!randomReview && <div className="row wrap" role="radiogroup" aria-label="Which hands to deal">
