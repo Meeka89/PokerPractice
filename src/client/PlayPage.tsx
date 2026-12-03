@@ -192,7 +192,7 @@ export function PlayPage() {
     const choices: OpponentChoice[] = randomGame ? ['mixed', ...OPPONENT_TYPES] : start.kind === 'hand' ? ['recorded', ...OPPONENT_TYPES] : OPPONENT_TYPES;
     return (
       <div>
-        <div className="toolbar"><h1>Play a hand</h1><span className="spacer" /><a href="#/play/tournaments">Tournaments</a><a href="#/play/icm">Final-table ICM practice</a><a href="#/practice-results">Practice results</a></div>
+        <div className="toolbar"><h1>Play a hand</h1></div>
         <section className="panel">
           <h2>Starting point</h2>
           {start.kind === 'fresh' && (
@@ -247,12 +247,15 @@ export function PlayPage() {
             <input type="checkbox" checked={usePreflopCharts} onChange={(e) => setUsePreflopCharts(e.target.checked)} />
             Use preflop charts
           </label>
-          <p className="muted small">Opponents use matching charts in heads-up games and tournaments with up to seven players. Three- to five-player tournaments can use six-max references. The selected profile handles other spots and postflop.</p>
-          <p className="muted small">
-            {OPPONENT_TYPES.map((t) => `${OPPONENT_LABEL[t]} (rev ${profiles[t].revision}): ${profiles[t].profile.description}`).join(' ')}{' '}
-            <a href="#/opponents">View or edit their assumptions</a>.
-          </p>
-          <button type="button" className="primary" onClick={() => begin(selectedOpponents)}>Deal</button>
+          <details className="compact-details">
+            <summary>About these opponents</summary>
+            <p className="muted small">Opponents use matching charts in heads-up games and tournaments with up to seven players. Three- to five-player tournaments can use six-max references. The selected profile handles other spots and postflop.</p>
+            <ul className="muted small">
+              {OPPONENT_TYPES.map((t) => <li key={t}><strong>{OPPONENT_LABEL[t]}</strong> (rev {profiles[t].revision}): {profiles[t].profile.description}</li>)}
+            </ul>
+            <p className="small"><a href="#/opponents">View or edit their assumptions</a></p>
+          </details>
+          <div className="row wrap"><button type="button" className="primary" onClick={() => begin(selectedOpponents)}>Deal</button></div>
           {error && <div className="alert error">{error}</div>}
         </section>
       </div>

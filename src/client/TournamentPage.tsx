@@ -241,7 +241,7 @@ function TournamentLobby() {
 
   return (
     <div className="play">
-      <div className="toolbar"><a href="#/play">← Play</a><h1>Tournaments</h1><span className="spacer" />
+      <div className="toolbar"><h1>Tournaments</h1><span className="spacer" />
         <a href="#/play/tournaments/registration" className="small">MTT registration preview</a>
       </div>
       {historyError && <p className="field-error" role="alert">Could not load saved tournaments. {historyError}</p>}

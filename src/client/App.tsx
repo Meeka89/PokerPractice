@@ -38,6 +38,50 @@ function useRoute(): string[] {
   return route;
 }
 
+type Route = string[];
+interface Tab { label: string; href: string; match: (route: Route) => boolean }
+interface Section { label: string; tabs: Tab[] }
+
+/** The header groups pages into three sections; the current section's pages show as tabs below it. */
+const SECTIONS: Section[] = [
+  { label: 'Play', tabs: [
+    { label: 'Cash table', href: '#/play', match: (r) => r[0] === 'play' && !r[1] },
+    { label: 'Tournaments', href: '#/play/tournaments', match: (r) => r[0] === 'play' && r[1] === 'tournaments' },
+    { label: 'ICM practice', href: '#/play/icm', match: (r) => r[0] === 'play' && r[1] === 'icm' },
+    { label: 'Results', href: '#/practice-results', match: (r) => r[0] === 'practice-results' },
+  ] },
+  { label: 'Study', tabs: [
+    { label: 'Charts', href: '#/charts', match: (r) => r[0] === 'charts' },
+    { label: 'Drills', href: '#/drills', match: (r) => r[0] === 'drills' || r[0] === 'drill' },
+    { label: 'Trends', href: '#/trends', match: (r) => r[0] === 'trends' },
+  ] },
+  { label: 'Records', tabs: [
+    { label: 'Hands', href: '#/', match: (r) => !r[0] || r[0] === 'hand' || r[0] === 'new' },
+    { label: 'Observed play', href: '#/observed', match: (r) => r[0] === 'observed' },
+    { label: 'Opponents', href: '#/opponents', match: (r) => r[0] === 'opponents' },
+    { label: 'Presets', href: '#/presets', match: (r) => r[0] === 'presets' },
+  ] },
+];
+
+function Header({ route }: { route: Route }) {
+  const current = SECTIONS.find((section) => section.tabs.some((tab) => tab.match(route))) ?? SECTIONS[2];
+  return (
+    <header className="app-header">
+      <div className="header-top">
+        <a href="#/" className="brand">♠ Poker Practice</a>
+        <nav aria-label="Sections">
+          {SECTIONS.map((section) => <a key={section.label} href={section.tabs[0].href}
+            className={section === current ? 'section-link on' : 'section-link'} aria-current={section === current ? 'true' : undefined}>{section.label}</a>)}
+        </nav>
+      </div>
+      <nav className="header-tabs" aria-label={`${current.label} pages`}>
+        {current.tabs.map((tab) => <a key={tab.href} href={tab.href} className={tab.match(route) ? 'on' : undefined}
+          aria-current={tab.match(route) ? 'page' : undefined}>{tab.label}</a>)}
+      </nav>
+    </header>
+  );
+}
+
 export function App() {
   const route = useRoute();
   const [chartBrowser, setChartBrowser] = useChartBrowserState();
@@ -63,19 +107,7 @@ export function App() {
   else page = <Library />;
   return (
     <>
-      <header className="app-header">
-        <a href="#/" className="brand">♠ Poker Practice</a>
-        <nav>
-          <a href="#/">Hands</a>
-          <a href="#/charts">Charts</a>
-          <a href="#/drills">Drills</a>
-          <a href="#/observed">Observed play</a>
-          <a href="#/trends">Trends</a>
-          <a href="#/play">Play</a>
-          <a href="#/opponents">Opponents</a>
-          <a href="#/presets">Presets</a>
-        </nav>
-      </header>
+      <Header route={route} />
       <main>{page}</main>
     </>
   );

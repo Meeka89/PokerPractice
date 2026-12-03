@@ -184,7 +184,7 @@ export default function IcmPracticePage() {
 
   return (
     <>
-      <div className="toolbar"><a href="#/play">← Play</a><h1>Final-table ICM practice</h1></div>
+      <div className="toolbar"><h1>Final-table ICM practice</h1></div>
       <div className="toolbar">
         <label className="inline">Decision spot
           <select value={form.mode} disabled={busy} onChange={(e) => selectSpot(e.target.value as IcmMode)}>
