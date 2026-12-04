@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  SCENARIOS, allFold, chartDefaultAction, classFrequencies, isLimpLine, makeOption, mixedClasses, optionLabel, scenarioLabel, sortOptions, spotLabel, stackAfterAnte, validateChart, validateSpot,
+  MAX_OTHERS, SCENARIOS, allFold, chartDefaultAction, countsPlayers, isMultiwayLine, multiwayText, classFrequencies, isLimpLine, makeOption, mixedClasses, optionLabel, scenarioLabel, sortOptions, spotLabel, stackAfterAnte, validateChart, validateSpot,
   type Chart, type ChartOption, type ChartRevision, type ChartSpot, type Frequencies, type Scenario,
 } from '../engine/charts.ts';
 import { buildDrillHand } from '../engine/drill.ts';
@@ -24,6 +24,9 @@ function defaultRaise(spot: ChartSpot): number {
   if (spot.scenario === 'open') return round(spot.gameType === 'cash' ? 250 : 200);
   if (spot.scenario === 'vs-limp') return round(350);
   if (spot.scenario === 'vs-open') return round((spot.openTo ?? 250) * 3.2);
+  if (spot.scenario === 'vs-limpers') return round(300 + 100 * (spot.others ?? 1));
+  if (spot.scenario === 'vs-raise-limpers') return round((spot.openTo ?? 350) * 3.3 + 100);
+  if (spot.scenario === 'vs-open-callers') return round((spot.openTo ?? 200) * 3.5 + (spot.openTo ?? 200) * (spot.others ?? 1));
   return round((spot.threeBetTo ?? 800) * 2.4);
 }
 
@@ -46,7 +49,8 @@ function newChart(spot: ChartSpot): Chart {
   return {
     id: `custom-${crypto.randomUUID()}`,
     formatVersion: 1,
-    name: `${spot.heroPosition}${spot.villainPosition ? ` vs ${spot.villainPosition}` : ''} ${scenarioLabel(spot.scenario).toLowerCase()}`,
+    name: isMultiwayLine(spot.scenario) ? `${spot.heroPosition} vs ${multiwayText(spot)}`
+      : `${spot.heroPosition}${spot.villainPosition ? ` vs ${spot.villainPosition}` : ''} ${scenarioLabel(spot.scenario).toLowerCase()}`,
     spot,
     provenance: { kind: 'custom', note: 'Written by you.' },
     options,
@@ -505,8 +509,21 @@ function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot
   const setScenario = (scenario: Scenario) => {
     const limp = isLimpLine(scenario);
     const sb = spot.tableSize === 2 ? 'BTN/SB' : 'SB';
+    if (isMultiwayLine(scenario)) {
+      const { others: _drop, ...rest } = spot;
+      const cash = spot.gameType === 'cash';
+      onChange({
+        ...rest, scenario, villainPosition: null,
+        heroPosition: order.indexOf(spot.heroPosition) >= 3 ? spot.heroPosition : 'BTN',
+        openTo: scenario === 'vs-limpers' ? null : scenario === 'vs-raise-limpers' ? cash ? 450 : 350 : cash ? 250 : 200,
+        threeBetTo: scenario === 'vs-cold-3bet' ? cash ? 900 : 650 : null,
+        ...(countsPlayers(scenario) ? { others: spot.others ?? 1 } : {}),
+      });
+      return;
+    }
+    const { others: _others, ...single } = spot;
     onChange({
-      ...spot, scenario,
+      ...single, scenario,
       heroPosition: limp ? scenario === 'vs-limp' ? 'BB' : sb : spot.heroPosition,
       villainPosition: scenario === 'open' ? null : limp ? scenario === 'vs-limp' ? sb : 'BB' : spot.villainPosition,
       openTo: scenario === 'open' || limp ? null : spot.openTo ?? (spot.gameType === 'cash' ? 250 : 200),
@@ -544,7 +561,14 @@ function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot
             {order.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
-        {spot.scenario !== 'open' && (
+        {countsPlayers(spot.scenario) && (
+          <label>{spot.scenario === 'vs-open-callers' ? 'Callers' : 'Limpers'}
+            <select value={spot.others ?? 1} onChange={(e) => onChange({ ...spot, others: Number(e.target.value) })}>
+              <option value={1}>1</option><option value={MAX_OTHERS}>{MAX_OTHERS}+</option>
+            </select>
+          </label>
+        )}
+        {spot.scenario !== 'open' && !isMultiwayLine(spot.scenario) && (
           <label>{isLimpLine(spot.scenario) ? 'Opponent' : spot.scenario === 'vs-open' ? 'Opener' : '3-bettor'}
             <select value={spot.villainPosition ?? ''} onChange={(e) => onChange({ ...spot, villainPosition: e.target.value || null })}>
               <option value="">Choose…</option>
@@ -553,8 +577,9 @@ function SpotForm({ spot, onChange }: { spot: ChartSpot; onChange: (s: ChartSpot
           </label>
         )}
         {bbField('Stack depth (BB)', spot.depth, (u) => onChange({ ...spot, depth: u ?? 0 }))}
-        {(spot.scenario === 'vs-open' || spot.scenario === 'vs-3bet') && bbField(spot.scenario === 'vs-open' ? 'Open to (BB)' : 'Hero opened to (BB)', spot.openTo, (u) => onChange({ ...spot, openTo: u }))}
-        {spot.scenario === 'vs-3bet' && bbField('3-bet to (BB)', spot.threeBetTo, (u) => onChange({ ...spot, threeBetTo: u }))}
+        {(spot.scenario === 'vs-open' || spot.scenario === 'vs-3bet' || (isMultiwayLine(spot.scenario) && spot.scenario !== 'vs-limpers')) &&
+          bbField(spot.scenario === 'vs-3bet' ? 'Hero opened to (BB)' : spot.scenario === 'vs-raise-limpers' ? 'Raise faced (BB)' : 'Open to (BB)', spot.openTo, (u) => onChange({ ...spot, openTo: u }))}
+        {(spot.scenario === 'vs-3bet' || spot.scenario === 'vs-cold-3bet') && bbField('3-bet to (BB)', spot.threeBetTo, (u) => onChange({ ...spot, threeBetTo: u }))}
         {spot.scenario === 'vs-iso' && bbField('Iso-raise to (BB)', spot.threeBetTo, (u) => onChange({ ...spot, threeBetTo: u }))}
       </div>
       <p className="muted small">{spotLabel(spot)}</p>

@@ -12,8 +12,26 @@ import { ALL_CLASSES, isHandClass, parseRange, type HandClass } from './range.ts
 import type { Blinds, ChartDeparture, Units } from './types.ts';
 import type { LegalOptions } from './replay.ts';
 
-export const SCENARIOS = ['open', 'vs-open', 'vs-3bet', 'vs-limp', 'vs-iso'] as const;
+export const SCENARIOS = ['open', 'vs-open', 'vs-3bet', 'vs-limp', 'vs-iso', 'vs-limpers', 'vs-raise-limpers', 'vs-open-callers', 'vs-cold-3bet'] as const;
 export type Scenario = typeof SCENARIOS[number];
+
+/**
+ * Multiway lines: limpers, a raise over limpers, an open with callers, or an open and a 3-bet before the hero acts.
+ * Their charts are keyed by the hero's seat and the number of other players in, and cover any opponent positions.
+ */
+export const MULTIWAY_SCENARIOS = ['vs-limpers', 'vs-raise-limpers', 'vs-open-callers', 'vs-cold-3bet'] as const;
+export type MultiwayScenario = typeof MULTIWAY_SCENARIOS[number];
+export const isMultiwayLine = (scenario: Scenario): scenario is MultiwayScenario => (MULTIWAY_SCENARIOS as readonly string[]).includes(scenario);
+/** Lines keyed by a count of limpers or callers: 1, or 2 for two or more. */
+export const countsPlayers = (scenario: Scenario) => scenario === 'vs-limpers' || scenario === 'vs-raise-limpers' || scenario === 'vs-open-callers';
+export const MAX_OTHERS = 2;
+/** Seats that must act before the hero to build the line. */
+export function seatsBefore(scenario: Scenario, others: number): number {
+  if (scenario === 'vs-limpers') return others;
+  if (scenario === 'vs-raise-limpers' || scenario === 'vs-open-callers') return others + 1;
+  if (scenario === 'vs-cold-3bet') return 2;
+  return 0;
+}
 
 /** Everything a chart is keyed by. Sizes and depth are in units (1/100 BB). */
 export interface ChartSpot {
@@ -27,8 +45,10 @@ export interface ChartSpot {
   depth: Units;
   /** Open size faced (vs-open) or the hero's own open (vs-3bet). Null on a limp line. */
   openTo: Units | null;
-  /** 3-bet or isolation raise size faced (vs-3bet or vs-iso). */
+  /** 3-bet or isolation raise size faced (vs-3bet, vs-iso or vs-cold-3bet). */
   threeBetTo: Units | null;
+  /** Limpers or callers already in on a multiway line: 1, or 2 for two or more. */
+  others?: number;
 }
 
 export const OPTION_KINDS = ['fold', 'check', 'call', 'raise'] as const;
@@ -92,9 +112,11 @@ export function isAllIn(option: ChartOption, spot: ChartSpot): boolean {
 export function optionLabel(option: ChartOption, spot: ChartSpot): string {
   if (option.kind === 'fold') return 'Fold';
   if (option.kind === 'check') return 'Check';
-  if (option.kind === 'call') return spot.scenario === 'open' ? 'Limp' : 'Call';
+  if (option.kind === 'call') return spot.scenario === 'open' ? 'Limp'
+    : spot.scenario === 'vs-limpers' ? spot.heroPosition === 'SB' ? 'Complete' : 'Limp behind' : 'Call';
   if (isAllIn(option, spot)) return `All-in (${formatBB(option.to ?? 0)})`;
-  const verb = { open: 'Raise', 'vs-open': '3-bet', 'vs-3bet': '4-bet', 'vs-limp': 'Iso-raise', 'vs-iso': 'Limp-reraise' }[spot.scenario];
+  const verb = { open: 'Raise', 'vs-open': '3-bet', 'vs-3bet': '4-bet', 'vs-limp': 'Iso-raise', 'vs-iso': 'Limp-reraise',
+    'vs-limpers': 'Iso-raise', 'vs-raise-limpers': '3-bet', 'vs-open-callers': 'Squeeze', 'vs-cold-3bet': '4-bet' }[spot.scenario];
   return `${verb} to ${formatBB(option.to ?? 0)}`;
 }
 
@@ -106,11 +128,25 @@ export function sortOptions(options: ChartOption[]): ChartOption[] {
 
 export function scenarioLabel(s: Scenario): string {
   return { open: 'Opening', 'vs-open': 'Facing an open', 'vs-3bet': 'Facing a 3-bet',
-    'vs-limp': 'Facing a limp', 'vs-iso': 'Facing a raise after limping' }[s];
+    'vs-limp': 'Facing a limp', 'vs-iso': 'Facing a raise after limping', 'vs-limpers': 'Facing limpers',
+    'vs-raise-limpers': 'Facing a raise over limpers', 'vs-open-callers': 'Facing an open and callers',
+    'vs-cold-3bet': 'Facing an open and a 3-bet' }[s];
 }
 
 export const isLimpLine = (scenario: Scenario) => scenario === 'vs-limp' || scenario === 'vs-iso';
-export const chartDefaultAction = (spot: ChartSpot): 'check' | 'fold' => spot.scenario === 'vs-limp' ? 'check' : 'fold';
+/** The big blind can check when only limpers are in. */
+export const chartDefaultAction = (spot: Pick<ChartSpot, 'scenario' | 'heroPosition'>): 'check' | 'fold' =>
+  spot.scenario === 'vs-limp' || (spot.scenario === 'vs-limpers' && spot.heroPosition === 'BB') ? 'check' : 'fold';
+
+const playersText = (others: number | undefined, noun: string) => `${(others ?? 1) >= MAX_OTHERS ? `${MAX_OTHERS}+` : 1} ${noun}${(others ?? 1) > 1 ? 's' : ''}`;
+/** Short description of a multiway line, without the hero. */
+export function multiwayText(spot: Pick<ChartSpot, 'scenario' | 'others' | 'openTo' | 'threeBetTo' | 'depth'>, allIn = false): string {
+  const bb = (u: Units | null) => allIn ? 'an all-in' : `a ${formatBB(u ?? 0)}`;
+  if (spot.scenario === 'vs-limpers') return playersText(spot.others, 'limper');
+  if (spot.scenario === 'vs-raise-limpers') return `${bb(spot.openTo)} raise over ${playersText(spot.others, 'limper')}`;
+  if (spot.scenario === 'vs-open-callers') return `${bb(spot.openTo)} open and ${playersText(spot.others, 'caller')}`;
+  return `${formatBB(spot.openTo ?? 0)} open and ${allIn ? 'an all-in 3-bet' : `a ${formatBB(spot.threeBetTo ?? 0)} 3-bet`}`;
+}
 
 export function spotLabel(spot: ChartSpot): string {
   const game = `${spot.gameType === 'cash' ? 'Cash' : 'Tournament'} ${spot.tableSize}-max, ${formatBB(spot.depth)}`;
@@ -119,6 +155,7 @@ export function spotLabel(spot: ChartSpot): string {
   if (spot.scenario === 'vs-open') return `${game} · ${spot.heroPosition} vs ${spot.villainPosition} open to ${bb(spot.openTo)}`;
   if (spot.scenario === 'vs-limp') return `${game} · ${spot.heroPosition} vs ${spot.villainPosition} limp`;
   if (spot.scenario === 'vs-iso') return `${game} · ${spot.heroPosition} limped, ${spot.villainPosition} raised to ${bb(spot.threeBetTo)}`;
+  if (isMultiwayLine(spot.scenario)) return `${game} · ${spot.heroPosition} vs ${multiwayText(spot, facesShove(spot))}`;
   return `${game} · ${spot.heroPosition} opened to ${bb(spot.openTo)}, ${spot.villainPosition} 3-bet to ${bb(spot.threeBetTo)}`;
 }
 
@@ -145,7 +182,21 @@ export function validateSpot(spot: ChartSpot): string[] {
   if (spot.scenario === 'open') {
     if (spot.villainPosition !== null || spot.openTo !== null || spot.threeBetTo !== null) errors.push('An opening chart has no opponent or sizes');
     if (heroAt === order.length - 1) errors.push('The big blind cannot open: the hand is over if everyone folds to it');
+  } else if (isMultiwayLine(spot.scenario)) {
+    if (spot.villainPosition !== null) errors.push('A multiway chart covers any opponent positions');
+    const counted = countsPlayers(spot.scenario);
+    const others = spot.others ?? 0;
+    if (counted && (!Number.isInteger(others) || others < 1 || others > MAX_OTHERS)) errors.push(`Choose 1 or ${MAX_OTHERS}+ other players`);
+    if (!counted && spot.others !== undefined) errors.push('This line has no limper or caller count');
+    if (heroAt >= 0 && heroAt < seatsBefore(spot.scenario, counted ? Math.max(1, others) : 0)) errors.push(`${spot.heroPosition} has too few seats before it for this line`);
+    const raised = spot.scenario !== 'vs-limpers';
+    if (!raised && (spot.openTo !== null || spot.threeBetTo !== null)) errors.push('Facing limpers has no raise size');
+    if (raised && (!Number.isInteger(spot.openTo) || (spot.openTo ?? 0) <= 100)) errors.push('The raise faced must be more than 1 BB');
+    if (spot.scenario === 'vs-cold-3bet') {
+      if (!Number.isInteger(spot.threeBetTo) || (spot.threeBetTo ?? 0) <= (spot.openTo ?? 0)) errors.push('The 3-bet size must be larger than the open');
+    } else if (spot.threeBetTo !== null) errors.push('Only the open and 3-bet line has a 3-bet size');
   } else {
+    if (spot.others !== undefined) errors.push('Only multiway lines have a limper or caller count');
     const villainAt = order.indexOf(spot.villainPosition ?? '');
     if (order.length && spot.villainPosition && villainAt < 0) errors.push(`${spot.villainPosition} is not a position at this table`);
     if (heroAt >= 0 && villainAt >= 0 && spot.scenario === 'vs-open' && villainAt > heroAt) errors.push('The opener must act before the hero');
@@ -281,7 +332,10 @@ function hasAllIn(chart: Chart): boolean {
 }
 
 function facesShove(spot: ChartSpot): boolean {
-  return (spot.threeBetTo ?? spot.openTo) === stackAfterAnte(spot, spot.villainPosition);
+  const faced = spot.threeBetTo ?? spot.openTo;
+  // A multiway chart has no single raiser position, so its shove is the full effective stack.
+  if (isMultiwayLine(spot.scenario)) return faced !== null && faced >= spot.depth;
+  return faced === stackAfterAnte(spot, spot.villainPosition);
 }
 
 function supportedBlinds(q: SpotQuery): boolean {
@@ -313,9 +367,20 @@ export function matchChart(charts: Chart[], q: SpotQuery, applicable: (chart: Ch
   return null;
 }
 
+/** Multiway raise sizes vary with the number of players in, so they match within a band around the chart's size. */
+export const SIZE_BAND = { low: 0.6, high: 1.75 } as const;
+const nearSize = (faced: Units | null, chart: Units | null) =>
+  faced === null || chart === null ? faced === chart : faced >= chart * SIZE_BAND.low && faced <= chart * SIZE_BAND.high;
+
 function sameShape(s: ChartSpot, q: SpotQuery): boolean {
-  if (s.gameType !== q.gameType || s.heroPosition !== q.heroPosition ||
-      s.scenario !== q.scenario || s.villainPosition !== q.villainPosition) return false;
+  if (s.gameType !== q.gameType || s.heroPosition !== q.heroPosition || s.scenario !== q.scenario) return false;
+  if (isMultiwayLine(s.scenario)) {
+    if ((s.others ?? 0) !== Math.min(q.others ?? 0, MAX_OTHERS)) return false;
+    const shove = facesShove(s);
+    if (!!q.allInFaced !== shove) return false;
+    return shove ? s.scenario !== 'vs-cold-3bet' || nearSize(q.openTo, s.openTo) : nearSize(q.openTo, s.openTo) && nearSize(q.threeBetTo, s.threeBetTo);
+  }
+  if (s.villainPosition !== q.villainPosition) return false;
   if (q.headsUpAllInFaced || q.allInFaced) {
     if (!facesShove(s) || (s.threeBetTo !== null && s.openTo !== q.openTo)) return false;
     if (q.headsUpAllInFaced) return true;
@@ -341,9 +406,17 @@ export function uncoveredReason(charts: Chart[], q: SpotQuery): string {
   if (!references.length) {
     return `The library has no ${sizesToCheck.join('- or ')}-player ${q.gameType} chart`;
   }
-  const sameSpot = references.filter((c) =>
-    c.spot.heroPosition === q.heroPosition && c.spot.scenario === q.scenario && c.spot.villainPosition === q.villainPosition);
-  if (!sameSpot.length) return 'No chart exists for these positions';
+  const sameSpot = references.filter((c) => c.spot.heroPosition === q.heroPosition && c.spot.scenario === q.scenario &&
+    (isMultiwayLine(q.scenario) || c.spot.villainPosition === q.villainPosition));
+  if (!sameSpot.length) return isMultiwayLine(q.scenario) ? `No chart covers ${q.heroPosition} ${scenarioLabel(q.scenario).toLowerCase()}` : 'No chart exists for these positions';
+  if (isMultiwayLine(q.scenario)) {
+    const others = Math.min(q.others ?? 0, MAX_OTHERS);
+    const sameCount = sameSpot.filter((c) => (c.spot.others ?? 0) === others);
+    if (countsPlayers(q.scenario) && !sameCount.length) return `No chart for ${q.heroPosition} vs ${multiwayText({ ...q, others, depth: q.depth })}`;
+    if (q.allInFaced && !sameCount.some((c) => facesShove(c.spot))) return 'No chart for facing an all-in on this line';
+    const have = [...new Set(sameCount.filter((c) => !facesShove(c.spot)).map((c) => spotSizes(c.spot)))].join('; ');
+    return `The raise sizes are outside the charted range${have ? ` (charts exist for ${have})` : ''}`;
+  }
   const have = [...new Set(sameSpot.map((c) => spotSizes(c.spot)))].join('; ');
   return `No chart for these raise sizes (charts exist for ${have})`;
 }
@@ -353,6 +426,11 @@ function spotSizes(s: ChartSpot): string {
   if (s.scenario === 'vs-3bet') return `open ${formatBB(s.openTo ?? 0)}, 3-bet to ${formatBB(s.threeBetTo ?? 0)}`;
   if (s.scenario === 'vs-iso') return `raise after a limp to ${formatBB(s.threeBetTo ?? 0)}`;
   if (s.scenario === 'vs-limp') return 'limp';
+  if (isMultiwayLine(s.scenario)) {
+    const around = (u: Units | null) => `${formatBB((u ?? 0) * SIZE_BAND.low)}–${formatBB((u ?? 0) * SIZE_BAND.high)}`;
+    if (s.scenario === 'vs-cold-3bet') return `an open of ${around(s.openTo)} and a 3-bet of ${around(s.threeBetTo)}`;
+    return s.openTo === null ? 'limpers' : `a raise of ${around(s.openTo)}`;
+  }
   return 'opening';
 }
 

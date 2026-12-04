@@ -6,7 +6,7 @@
  * accounted for. Only preflop decisions and hole cards are used, so the same
  * decision is judged the same way whether the hand was later won or lost.
  */
-import { chartActionAmount, classFrequencies, matchChart, spotLabel, uncoveredReason, type Chart, type ChartRevision, type ChartSpot, type OptionKind } from './charts.ts';
+import { chartActionAmount, classFrequencies, isMultiwayLine, matchChart, multiwayText, scenarioLabel, spotLabel, uncoveredReason, type Chart, type ChartRevision, type ChartSpot, type OptionKind } from './charts.ts';
 import type { ObservedHand } from './observed.ts';
 import type { HandClass } from './range.ts';
 import type { Units } from './types.ts';
@@ -169,12 +169,11 @@ export interface SpotTrend {
 
 /** Spots are grouped by everything the chart is keyed on except the opponent and sizes: game, table, depth, hero seat and action faced. */
 function spotKey(sample: TrendSample, s: ChartSpot): string {
-  return [sample, s.gameType, s.tableSize, s.depth, s.heroPosition, s.scenario].join('|');
+  return [sample, s.gameType, s.tableSize, s.depth, s.heroPosition, s.scenario, s.others ?? ''].join('|');
 }
 
 function groupLabel(s: ChartSpot): string {
-  const facing = s.scenario === 'open' ? 'first in' : s.scenario === 'vs-open' ? 'facing an open' : s.scenario === 'vs-3bet' ? 'facing a 3-bet'
-    : s.scenario === 'vs-limp' ? 'facing a limp' : 'facing a raise after limping';
+  const facing = s.scenario === 'open' ? 'first in' : isMultiwayLine(s.scenario) ? `vs ${multiwayText(s)}` : scenarioLabel(s.scenario).toLowerCase();
   return `${s.gameType === 'cash' ? 'Cash' : 'Tournament'} ${s.tableSize}-max, ${s.depth / 100} BB · ${s.heroPosition} ${facing}`;
 }
 

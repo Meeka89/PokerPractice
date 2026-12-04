@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { SCENARIOS, isAllIn, isLimpLine, matchChart, referenceTableSizes, scenarioLabel, spotLabel, uncoveredReason, validateSpot, type ChartRevision, type ChartSpot, type Scenario, type SpotQuery } from '../engine/charts.ts';
+import { MAX_OTHERS, SCENARIOS, countsPlayers, isAllIn, isLimpLine, isMultiwayLine, matchChart, multiwayText, referenceTableSizes, scenarioLabel, spotLabel, uncoveredReason, validateSpot, type ChartRevision, type ChartSpot, type Scenario, type SpotQuery } from '../engine/charts.ts';
 import { PREFLOP_STUDY_SOURCES } from '../engine/lowStakesCharts.ts';
 import { HEADS_UP_STUDY_SOURCES } from '../engine/headsUpCharts.ts';
 import { HEADS_UP_TOURNAMENT_SOURCES } from '../engine/headsUpTournamentCharts.ts';
@@ -25,7 +25,7 @@ export { chartGroupKey, groupCharts, groupLabel, type ChartGroup } from './chart
 import { groupCharts, groupLabel, type ChartGroup } from './chartGroups.ts';
 
 const LOOKUP_DEFAULT = { gameType: 'cash' as ChartSpot['gameType'], tableSize: 6, heroPosition: 'BTN', scenario: 'vs-open' as Scenario,
-  villainPosition: 'CO', depth: '100', openTo: '2.5', threeBetTo: '' };
+  villainPosition: 'CO', depth: '100', openTo: '2.5', threeBetTo: '', others: '1' };
 const BROWSE_KEY = 'poker-practice.chart-browser';
 type ChartBrowserState = { lookup: typeof LOOKUP_DEFAULT; coverage: string | null };
 
@@ -37,7 +37,9 @@ export function useChartBrowserState() {
       const validLookup = lookup && (lookup.gameType === 'cash' || lookup.gameType === 'tournament') && SCENARIOS.includes(lookup.scenario) &&
         Number.isInteger(lookup.tableSize) && lookup.tableSize >= 2 && lookup.tableSize <= 10 &&
         [lookup.heroPosition, lookup.villainPosition, lookup.depth, lookup.openTo, lookup.threeBetTo].every((value) => typeof value === 'string');
-      return { lookup: validLookup ? lookup : LOOKUP_DEFAULT, coverage: typeof saved?.coverage === 'string' ? saved.coverage : null };
+      // Older saved lookups have no limper or caller count.
+      return { lookup: validLookup ? { ...LOOKUP_DEFAULT, ...lookup, others: lookup.others === '2' ? '2' : '1' } : LOOKUP_DEFAULT,
+        coverage: typeof saved?.coverage === 'string' ? saved.coverage : null };
     } catch {
       return { lookup: LOOKUP_DEFAULT, coverage: null };
     }
@@ -64,17 +66,20 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
     const r = parseBigBlinds(t);
     return r.ok ? r.units : null;
   };
+  const multiway = isMultiwayLine(q.scenario);
+  const facesOpenSize = q.scenario === 'vs-open' || q.scenario === 'vs-3bet' || (multiway && q.scenario !== 'vs-limpers');
   const query: SpotQuery = {
     gameType: q.gameType, tableSize: q.tableSize, heroPosition: q.heroPosition, scenario: q.scenario,
-    villainPosition: q.scenario === 'open' ? null : q.villainPosition,
+    villainPosition: q.scenario === 'open' || multiway ? null : q.villainPosition,
     depth: parse(q.depth),
-    openTo: q.scenario === 'vs-open' || q.scenario === 'vs-3bet' ? parse(q.openTo) : null,
-    threeBetTo: q.scenario === 'vs-3bet' || q.scenario === 'vs-iso' ? parse(q.threeBetTo) : null,
+    openTo: facesOpenSize ? parse(q.openTo) : null,
+    threeBetTo: q.scenario === 'vs-3bet' || q.scenario === 'vs-iso' || q.scenario === 'vs-cold-3bet' ? parse(q.threeBetTo) : null,
+    ...(countsPlayers(q.scenario) ? { others: Number(q.others) } : {}),
   };
   const sizeFaced = query.threeBetTo ?? query.openTo;
   if (sizeFaced !== null && query.depth !== null) {
     const ante = query.gameType === 'tournament' && query.villainPosition === 'BB' ? UNITS_PER_BB : 0;
-    query.allInFaced = sizeFaced === query.depth - ante;
+    query.allInFaced = multiway ? sizeFaced >= query.depth : sizeFaced === query.depth - ante;
   }
   const match = charts ? matchChart(all, query) : null;
   const facesOpening = q.scenario === 'vs-open' || q.scenario === 'vs-limp';
@@ -83,7 +88,8 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
   const newSpot: ChartSpot | null = query.depth === null ? null : { ...query, depth: query.depth };
   const tableSizes = referenceTableSizes(query.gameType, query.tableSize);
   const otherSizes = match ? [] : all.filter(({ spot }) => spot.gameType === query.gameType && tableSizes.includes(spot.tableSize) &&
-    spot.heroPosition === query.heroPosition && spot.scenario === query.scenario && spot.villainPosition === query.villainPosition);
+    spot.heroPosition === query.heroPosition && spot.scenario === query.scenario &&
+    (multiway ? (spot.others ?? 0) === Math.min(query.others ?? 0, MAX_OTHERS) : spot.villainPosition === query.villainPosition));
 
   const grouped = useMemo(() => groupCharts(charts ?? []), [charts]);
   const active = grouped.find(({ key }) => key === coverage) ?? grouped[0];
@@ -125,6 +131,11 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
                 const sb = q.tableSize === 2 ? 'BTN/SB' : 'SB';
                 set({ scenario, heroPosition: scenario === 'vs-limp' ? 'BB' : sb,
                   villainPosition: scenario === 'vs-limp' ? sb : 'BB' });
+              } else if (isMultiwayLine(scenario)) {
+                // Use a seat that has room for the line and the usual sizes for the game.
+                set({ scenario, heroPosition: order.includes(q.heroPosition) && order.indexOf(q.heroPosition) >= 3 ? q.heroPosition : 'BTN',
+                  openTo: scenario === 'vs-raise-limpers' ? q.gameType === 'cash' ? '4.5' : '3.5' : q.gameType === 'cash' ? '2.5' : '2',
+                  threeBetTo: scenario === 'vs-cold-3bet' ? q.gameType === 'cash' ? '9' : '6.5' : q.threeBetTo });
               } else set({ scenario });
             }}>
               {SCENARIOS.map((s) => <option key={s} value={s}>{scenarioLabel(s)}</option>)}
@@ -135,7 +146,14 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
               {order.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
-          {q.scenario !== 'open' && (
+          {countsPlayers(q.scenario) && (
+            <label>{q.scenario === 'vs-open-callers' ? 'Callers' : 'Limpers'}
+              <select value={q.others} onChange={(e) => set({ others: e.target.value })}>
+                <option value="1">1</option><option value="2">{MAX_OTHERS}+</option>
+              </select>
+            </label>
+          )}
+          {q.scenario !== 'open' && !multiway && (
             <label>{isLimpLine(q.scenario) ? 'Opponent' : facesOpening ? 'Opener' : '3-bettor'}
               <select value={villains.includes(q.villainPosition) ? q.villainPosition : ''} onChange={(e) => set({ villainPosition: e.target.value })}>
                 <option value="">Choose…</option>
@@ -146,12 +164,12 @@ export function ChartsPage({ browser, setBrowser }: { browser: ChartBrowserState
           <label>Effective stack (BB)
             <input value={q.depth} onChange={(e) => set({ depth: e.target.value })} />
           </label>
-          {(q.scenario === 'vs-open' || q.scenario === 'vs-3bet') && (
-            <label>{q.scenario === 'vs-open' ? 'Open to (BB)' : 'Hero opened to (BB)'}
+          {facesOpenSize && (
+            <label>{q.scenario === 'vs-3bet' ? 'Hero opened to (BB)' : q.scenario === 'vs-raise-limpers' ? 'Raise faced (BB)' : 'Open to (BB)'}
               <input value={q.openTo} onChange={(e) => set({ openTo: e.target.value })} />
             </label>
           )}
-          {(q.scenario === 'vs-3bet' || q.scenario === 'vs-iso') && (
+          {(q.scenario === 'vs-3bet' || q.scenario === 'vs-iso' || q.scenario === 'vs-cold-3bet') && (
             <label>{q.scenario === 'vs-iso' ? 'Iso-raise to (BB)' : '3-bet to (BB)'}
               <input value={q.threeBetTo} onChange={(e) => set({ threeBetTo: e.target.value })} />
             </label>
@@ -224,8 +242,9 @@ function Coverage({ active, groups, onChange }: { active: ChartGroup; groups: Ch
         const openSize = formatBB(c.spot.openTo ?? 0);
         const onlyShove = c.options.length === 2 && c.options.some((option) => isAllIn(option, c.spot));
         const raiseSize = formatBB(c.spot.threeBetTo ?? 0);
-        const label = { open: onlyShove ? 'Shove/fold' : 'Chart', 'vs-open': openSize, 'vs-3bet': `${openSize} → ${raiseSize}`,
-          'vs-limp': 'Limp', 'vs-iso': `Limp → ${raiseSize}` }[c.spot.scenario];
+        const labels: Partial<Record<Scenario, string>> = { open: onlyShove ? 'Shove/fold' : 'Chart', 'vs-open': openSize, 'vs-3bet': `${openSize} → ${raiseSize}`,
+          'vs-limp': 'Limp', 'vs-iso': `Limp → ${raiseSize}` };
+        const label = labels[c.spot.scenario] ?? multiwayText(c.spot);
         return <a key={c.id} href={`#/charts/${c.id}`} className="cov-link" title={spotLabel(c.spot)}>{label}</a>;
       });
     }
@@ -267,6 +286,46 @@ function Coverage({ active, groups, onChange }: { active: ChartGroup; groups: Ch
           </tbody>
         </table>
       </div>
+      <MultiwayCoverage order={order} charts={mine} />
     </section>
   );
+}
+
+const MULTIWAY_COLUMNS: { label: string; scenario: Scenario; others?: number }[] = [
+  { label: '1 limper', scenario: 'vs-limpers', others: 1 },
+  { label: `${MAX_OTHERS}+ limpers`, scenario: 'vs-limpers', others: MAX_OTHERS },
+  { label: 'Raise over 1 limper', scenario: 'vs-raise-limpers', others: 1 },
+  { label: `Raise over ${MAX_OTHERS}+`, scenario: 'vs-raise-limpers', others: MAX_OTHERS },
+  { label: 'Open + 1 caller', scenario: 'vs-open-callers', others: 1 },
+  { label: `Open + ${MAX_OTHERS}+ callers`, scenario: 'vs-open-callers', others: MAX_OTHERS },
+  { label: 'Open + 3-bet', scenario: 'vs-cold-3bet' },
+];
+
+/** Limped and multiway lines are charted by seat, whatever the opponents' positions. */
+function MultiwayCoverage({ order, charts }: { order: string[]; charts: ChartRevision['chart'][] }) {
+  const multiway = charts.filter((c) => isMultiwayLine(c.spot.scenario));
+  if (!multiway.length) return null;
+  return <>
+    <h3>Limped and multiway pots</h3>
+    <p className="muted small">One chart per seat covers any opponent positions. “All-in” links to the version facing an all-in raise.</p>
+    <div className="coverage-wrap">
+      <table className="coverage">
+        <thead><tr><th>Hero</th>{MULTIWAY_COLUMNS.map((column) => <th key={column.label}>{column.label}</th>)}</tr></thead>
+        <tbody>
+          {order.map((hero) => (
+            <tr key={hero}>
+              <th>{hero}</th>
+              {MULTIWAY_COLUMNS.map((column) => {
+                const found = multiway.filter((c) => c.spot.heroPosition === hero && c.spot.scenario === column.scenario && (c.spot.others ?? undefined) === column.others)
+                  .sort((a, b) => (a.spot.threeBetTo ?? a.spot.openTo ?? 0) - (b.spot.threeBetTo ?? b.spot.openTo ?? 0));
+                return <td key={column.label}>{found.length ? found.map((c, i) => (
+                  <a key={c.id} href={`#/charts/${c.id}`} className="cov-link" title={spotLabel(c.spot)}>{i === 0 ? 'Chart' : 'All-in'}</a>
+                )) : <span className="muted">—</span>}</td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </>;
 }

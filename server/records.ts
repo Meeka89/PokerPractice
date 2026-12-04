@@ -119,7 +119,8 @@ export function chartProblems(value: unknown): string[] {
   const { spot, provenance, options, frequencies } = value;
   if (!object(spot) || !SPOT_KEYS.every((k) => k in spot) || typeof spot.heroPosition !== 'string' ||
       !(spot.villainPosition === null || typeof spot.villainPosition === 'string') || !SCENARIOS.includes(spot.scenario as Scenario) ||
-      !integer(spot.tableSize) || !integer(spot.depth) || !optionalInteger(spot.openTo) || !optionalInteger(spot.threeBetTo)) return ['The chart spot is malformed'];
+      !integer(spot.tableSize) || !integer(spot.depth) || !optionalInteger(spot.openTo) || !optionalInteger(spot.threeBetTo) ||
+      !(spot.others === undefined || integer(spot.others))) return ['The chart spot is malformed'];
   if (!object(provenance) || !['starter', 'custom'].includes(provenance.kind as string) || typeof provenance.note !== 'string') return ['The chart provenance is malformed'];
   if (!Array.isArray(options) || !options.every((o) => object(o) && typeof o.key === 'string' && OPTION_KINDS.includes(o.kind as OptionKind) && optionalInteger(o.to))) {
     return ['The chart actions are malformed'];
