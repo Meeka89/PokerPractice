@@ -228,11 +228,14 @@ describe('observed preflop decisions from logged hands', () => {
     expect(ds[1].handClass).toBeNull();
   });
 
-  it('marks multiway and limped pots as uncovered', () => {
+  it('classifies multiway and limped pots as their own lines, and leaves 4-bet pots uncovered', () => {
     const h = { ...newHand(cash, 'h'), heroSeat: 6, actions: [f(3), r(4, 250), c(5), f(6)] };
-    expect(preflopDecisions(h)[0]).toMatchObject({ spot: null, situation: 'BTN: Multiway: 1 caller after the open' });
+    expect(preflopDecisions(h)[0]).toMatchObject({ spot: { scenario: 'vs-open-callers', villainPosition: 'HJ', openTo: 250, others: 1 },
+      situation: 'BTN vs HJ open to 2.5 BB and 1 caller' });
     const limp = { ...newHand(cash, 'h'), heroSeat: 6, actions: [c(3), f(4), f(5), f(6)] };
-    expect(preflopDecisions(limp)[0].situation).toBe('BTN: Facing limpers');
+    expect(preflopDecisions(limp)[0]).toMatchObject({ spot: { scenario: 'vs-limpers', villainPosition: null, others: 1 }, situation: 'BTN vs 1 limper' });
+    const fourBet = { ...newHand(cash, 'h'), heroSeat: 6, actions: [r(3, 250), r(4, 800), r(5, 2000), f(6)] };
+    expect(preflopDecisions(fourBet)[0]).toMatchObject({ spot: null, situation: 'BTN: Facing a 4-bet or more before acting' });
   });
 
   it('uses the smaller of hero and villain stacks as depth', () => {

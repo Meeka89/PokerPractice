@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import type { Chart, ChartSpot } from '../engine/charts.ts';
+import { isMultiwayLine, type Chart, type ChartSpot } from '../engine/charts.ts';
 import { formatBB } from '../engine/money.ts';
 import { preflopOrder } from '../engine/positions.ts';
 import { chartGroupKey, groupLabel, type ChartGroup } from './ChartsPage.tsx';
 
 const FIRST_IN = 'first-in';
-const raiserKey = (spot: ChartSpot) => spot.villainPosition ?? FIRST_IN;
+const MULTIWAY = 'multiway';
+const raiserKey = (spot: ChartSpot) => isMultiwayLine(spot.scenario) ? MULTIWAY : spot.villainPosition ?? FIRST_IN;
 const selectionFor = (spot: ChartSpot) => ({ group: chartGroupKey(spot), hero: spot.heroPosition, raiser: raiserKey(spot) });
 
 function matchLabel({ name, spot }: Chart) {
@@ -19,10 +20,10 @@ export function ChartSwitcher({ current, groups, onPick }: { current: Chart; gro
   const order = group ? preflopOrder(group.tableSize) : [];
   const heroes = order.filter((position) => group?.charts.some(({ chart }) => chart.spot.heroPosition === position));
   const heroCharts = group?.charts.filter(({ chart }) => chart.spot.heroPosition === selection.hero) ?? [];
-  const raisers = [FIRST_IN, ...order].flatMap((position) => {
+  const raisers = [FIRST_IN, ...order, MULTIWAY].flatMap((position) => {
     const scenarios = new Set(heroCharts.filter(({ chart }) => raiserKey(chart.spot) === position).map(({ chart }) => chart.spot.scenario));
     if (!scenarios.size) return [];
-    const label = position === FIRST_IN ? 'First in' : scenarios.size > 1 ? position
+    const label = position === FIRST_IN ? 'First in' : position === MULTIWAY ? 'Limpers or several players' : scenarios.size > 1 ? position
       : `${position} (${scenarios.has('vs-limp') ? 'limp' : scenarios.has('vs-iso') ? 'iso-raise' : scenarios.has('vs-open') ? 'open' : '3-bet'})`;
     return [{ position, label }];
   });
@@ -68,7 +69,7 @@ export function ChartSwitcher({ current, groups, onPick }: { current: Chart; gro
       {matches.length > 1 && (
         <label>Matching chart
           <select value={matches.some(({ chart }) => chart.id === current.id) ? current.id : ''} onChange={(event) => pick(event.target.value)}>
-            <option value="" disabled>Choose a size</option>
+            <option value="" disabled>{selection.raiser === MULTIWAY ? 'Choose a line' : 'Choose a size'}</option>
             {matches.map(({ chart }) => <option key={chart.id} value={chart.id}>{matchLabel(chart)}</option>)}
           </select>
         </label>

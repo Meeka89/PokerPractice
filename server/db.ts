@@ -27,6 +27,7 @@ import { headsUpTournamentCharts } from '../src/engine/headsUpTournamentCharts.t
 import { sevenMaxTournamentCharts, withSevenMaxCallRanges } from '../src/engine/sevenMaxTournamentCharts.ts';
 import { SEVEN_MAX_CALL_RANGES } from '../src/engine/sevenMaxTournamentCalls.ts';
 import { sevenMaxDeepTournamentCharts } from '../src/engine/sevenMaxDeepTournamentCharts.ts';
+import { multiwayCharts, sixMaxBlindLimpCharts } from '../src/engine/multiwayCharts.ts';
 import { SEVEN_MAX_35_CALL_RANGES } from '../src/engine/sevenMax35TournamentCalls.ts';
 import { reviewIcmSpot, type IcmAttempt, type IcmChoice, type IcmPracticeInput } from '../src/engine/icmPractice.ts';
 import { legacyChartReference, reviewsForReplay } from '../src/engine/practiceReview.ts';
@@ -58,8 +59,8 @@ function installStudyCharts(db: DatabaseSync, charts: Chart[], originals: Chart[
   const currentData = db.prepare('SELECT data FROM chart_revisions WHERE chart_id = ? AND revision = ?');
   const byId = new Map(rows.map((row) => [row.id, row]));
   const originalById = new Map(originals.map((chart) => [chart.id, chart]));
-  const key = ({ gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo }: Chart['spot']) =>
-    JSON.stringify([gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo]);
+  const key = ({ gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo, others }: Chart['spot']) =>
+    JSON.stringify([gameType, tableSize, heroPosition, scenario, villainPosition, depth, openTo, threeBetTo, others ?? null]);
   const occupied = new Set(rows.filter((row) => !row.deleted_at).map((row) => key(JSON.parse(row.spot) as Chart['spot'])));
   const content = ({ name, spot, options, frequencies, provenance }: Chart) => ({ name, spot, options, frequencies, provenance });
   const insert = db.prepare('INSERT INTO charts (id, created_at, updated_at, revision, data) VALUES (?,?,?,1,?)');
@@ -290,6 +291,14 @@ const MIGRATIONS: Migration[] = [
     db.prepare('INSERT OR IGNORE INTO opponent_profiles (id, revision, updated_at, data) VALUES (?,1,?,?)').run(maniac.id, now, data);
     db.prepare('INSERT OR IGNORE INTO opponent_profile_revisions (profile_id, revision, saved_at, note, data) VALUES (?,1,?,?,?)')
       .run(maniac.id, now, 'Default assumptions', data);
+  },
+  // 21: add multiway lines (limpers, raises over limpers, opens with callers, cold 4-bets) and six-handed blind limp lines.
+  (db) => {
+    const now = new Date().toISOString();
+    const sevenMax = [...withSevenMaxCallRanges(sevenMaxTournamentCharts(now), SEVEN_MAX_CALL_RANGES),
+      ...sevenMaxDeepTournamentCharts(now, [50, 100]), ...withSevenMaxCallRanges(sevenMaxDeepTournamentCharts(now, [35]), SEVEN_MAX_35_CALL_RANGES)];
+    installStudyCharts(db, [...multiwayCharts(now), ...sixMaxBlindLimpCharts(sevenMax)], [],
+      { insert: 'Multiway study starter', update: '' }, () => false);
   },
 ];
 
@@ -642,11 +651,23 @@ export class Store {
   }
 
   /** Current revision of every chart that hasn't been deleted. */
+  private chartCache: { fingerprint: string; charts: ChartRevision[] } | null = null;
+
+  /**
+   * Every live chart at its current revision. Parsing the library takes about 100 ms, and tournaments read it on
+   * every deal, so the parsed list is reused until the charts table changes by any route, including direct writes.
+   */
   listCharts(): ChartRevision[] {
-    const rows = this.db.prepare(`SELECT r.data, r.revision, r.saved_at, r.note FROM charts c
-      JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision
-      WHERE c.deleted_at IS NULL ORDER BY c.id`).all() as { data: string; revision: number; saved_at: string; note: string }[];
-    return rows.map((r) => this.toRevision(r));
+    const fingerprint = JSON.stringify(this.db.prepare(`SELECT COUNT(*) AS n, SUM(deleted_at IS NULL) AS live, SUM(revision) AS revisions,
+      MAX(updated_at) AS updated, MAX(deleted_at) AS deleted FROM charts`).get());
+    if (this.chartCache?.fingerprint !== fingerprint) {
+      const rows = this.db.prepare(`SELECT r.data, r.revision, r.saved_at, r.note FROM charts c
+        JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision
+        WHERE c.deleted_at IS NULL ORDER BY c.id`).all() as { data: string; revision: number; saved_at: string; note: string }[];
+      this.chartCache = { fingerprint, charts: rows.map((r) => this.toRevision(r)) };
+    }
+    // Callers get their own array; the chart records are shared and treated as read-only.
+    return [...this.chartCache.charts];
   }
 
   getChart(id: string, revision?: number): ChartRevision | null {

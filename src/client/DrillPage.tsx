@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DealMode, DrillAttempt } from '../engine/attempts.ts';
 import { cardLabel } from '../engine/cards.ts';
-import { gradeAction, mixedClasses, sortOptions, spotLabel, type ChartRevision, type ChosenAction, type Grade } from '../engine/charts.ts';
+import { gradeAction, makeOption, mixedClasses, optionLabel, sortOptions, spotLabel, type ChartRevision, type ChosenAction, type Grade } from '../engine/charts.ts';
 import { buildDrillHand, dealCards, drillActionProblem, randomSeed, type DrillTable } from '../engine/drill.ts';
 import { formatBB, parseBigBlinds } from '../engine/money.ts';
 import { isHandClass, type HandClass } from '../engine/range.ts';
@@ -261,7 +261,7 @@ export function DrillPage({ chartId }: { chartId: string }) {
                   {legal.canFold && <button type="button" className="act fold" onClick={() => act({ kind: 'fold', to: null })}><kbd>F</kbd> Fold</button>}
                   {legal.canCheck && <button type="button" className="act check" onClick={() => act({ kind: 'check', to: null })}><kbd>X</kbd> Check</button>}
                   {legal.canCall && <button type="button" className="act call" onClick={() => act({ kind: 'call', to: null })}>
-                    <kbd>C</kbd> {chart.spot.scenario === 'open' ? 'Limp' : 'Call'} {formatBB(legal.toCall)}
+                    <kbd>C</kbd> {optionLabel(makeOption('call'), chart.spot)} {formatBB(legal.toCall)}
                   </button>}
                   {chartRaises.map((o, i) => (
                     <button key={o.key} type="button" className="act raise" onClick={() => act({ kind: 'raise', to: o.to })}>

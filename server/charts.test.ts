@@ -111,6 +111,22 @@ describe('charts and drills in the store', () => {
     }
   });
 
+  it('reuses the parsed chart list until a save, a delete, or a direct edit changes the charts', () => {
+    const store = new Store(tempFile());
+    try {
+      const first = store.listCharts();
+      const id = 'starter-mtt-7max-20-btn-vs-limpers-1';
+      const original = first.find(({ chart }) => chart.id === id)!;
+      expect(store.listCharts().find(({ chart }) => chart.id === id)).toBe(original);
+      const saved = store.saveChart({ ...original.chart, name: 'Edited limp chart' }, 'edit', original.revision);
+      expect(store.listCharts().find(({ chart }) => chart.id === id)).toMatchObject({ revision: saved.revision, chart: { name: 'Edited limp chart' } });
+      store.deleteChart(id);
+      expect(store.listCharts().some(({ chart }) => chart.id === id)).toBe(false);
+      store.db.prepare('UPDATE charts SET deleted_at = NULL WHERE id = ?').run(id);
+      expect(store.listCharts().some(({ chart }) => chart.id === id)).toBe(true);
+    } finally { store.close(); }
+  });
+
   it('upgrades a milestone 1 database: hands kept, starter charts seeded once', () => {
     const file = tempFile();
     // A database exactly as milestone 1 left it (schema version 1) with one hand.
@@ -127,11 +143,17 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(20);
+    expect(store.schemaVersion()).toBe(21);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
-    expect(charts).toHaveLength(879);
+    // 879 single-raiser and blind charts, 394 multiway lines and 18 six-handed copies of the blind limp lines.
+    expect(charts).toHaveLength(1291);
     expect(charts.every((c) => c.chart.provenance.kind === 'starter')).toBe(true);
+    const multiway = charts.filter((c) => c.note === 'Multiway study starter');
+    expect(multiway).toHaveLength(412);
+    // The 1 and 2+ limper charts share every other key, so both seeded.
+    expect(multiway.filter(({ chart: { spot } }) => spot.tableSize === 7 && spot.depth === 2000 && spot.heroPosition === 'BTN' &&
+      spot.scenario === 'vs-limpers').map(({ chart }) => chart.spot.others).sort()).toEqual([1, 2]);
     // Observed decisions come from the library.
     expect(store.listDecisions()).toMatchObject([{ handId: 'old-hand', handClass: 'AJo', spot: { scenario: 'vs-open', villainPosition: 'CO' } }]);
     store.deleteChart('starter-cash-utg-open');
@@ -159,7 +181,7 @@ describe('charts and drills in the store', () => {
 
     const upgraded = new Store(file);
     try {
-      expect(upgraded.schemaVersion()).toBe(20);
+      expect(upgraded.schemaVersion()).toBe(21);
       expect(upgraded.getChart(btn.chart.id)?.chart.frequencies.AA).toEqual({ 'raise:200': 50, 'raise:1000': 50 });
       expect(upgraded.getChart(btn.chart.id, btn.revision)).toEqual(btn);
       expect(upgraded.getAttempt('historical-fold')).toMatchObject({ chartRevision: 1,
@@ -206,7 +228,7 @@ describe('charts and drills in the store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(20);
+    expect(store.schemaVersion()).toBe(21);
     expect(store.getChart('starter-hu-tournament-20-vs-limp')).toBeNull();
     expect(store.getChart(custom.chart.id)).toEqual(custom);
     expect(store.getChart(seven.chart.id)).toBeNull();

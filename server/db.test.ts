@@ -94,7 +94,7 @@ describe('Store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(20);
+    expect(store.schemaVersion()).toBe(21);
     const loaded = store.getHand('hand-1');
     expect(loaded?.revision).toBe(2);
     expect(loaded?.hand.actions).toEqual([{ seat: 3, type: 'fold' }, { seat: 4, type: 'raise', to: 300 }]);
@@ -153,7 +153,7 @@ describe('Store', () => {
     const file = tempFile();
     const store = new Store(file);
     store.db.exec(`DELETE FROM opponent_profile_revisions WHERE profile_id = 'maniac'; DELETE FROM opponent_profiles WHERE id = 'maniac';
-      DELETE FROM schema_migrations WHERE version = 20;`);
+      DELETE FROM schema_migrations WHERE version >= 20;`);
     expect(store.listProfiles().map((p) => p.profile.id)).toEqual(['regular', 'unknown', 'rookie']);
     store.close();
     const reopened = new Store(file);

@@ -35,6 +35,8 @@ interface Classified {
   openTo: Units | null;
   threeBetTo: Units | null;
   reason: string | null;
+  /** Limpers or callers already in on a multiway line. */
+  others?: number;
 }
 
 function classify(prior: HandAction[], hero: number, blindBattle: boolean): Classified {
@@ -55,14 +57,22 @@ function classify(prior: HandAction[], hero: number, blindBattle: boolean): Clas
     }
   }
   if (heroPrior.length === 0) {
-    if (raises.length === 0) return limps.length ? none('Facing limpers') : { scenario: 'open', villainSeat: null, openTo: null, threeBetTo: null, reason: null };
+    if (raises.length === 0) {
+      return limps.length ? { scenario: 'vs-limpers', villainSeat: null, openTo: null, threeBetTo: null, reason: null, others: limps.length }
+        : { scenario: 'open', villainSeat: null, openTo: null, threeBetTo: null, reason: null };
+    }
     if (raises.length === 1) {
-      if (limps.length) return none('Facing a raise over limpers');
       const callers = callsAfter(firstRaise);
-      if (callers) return none(`Multiway: ${callers} caller${callers > 1 ? 's' : ''} after the open`);
+      if (limps.length) {
+        return { scenario: 'vs-raise-limpers', villainSeat: raises[0].seat, openTo: raises[0].to ?? null, threeBetTo: null, reason: null, others: limps.length + callers };
+      }
+      if (callers) return { scenario: 'vs-open-callers', villainSeat: raises[0].seat, openTo: raises[0].to ?? null, threeBetTo: null, reason: null, others: callers };
       return { scenario: 'vs-open', villainSeat: raises[0].seat, openTo: raises[0].to ?? null, threeBetTo: null, reason: null };
     }
-    return none('Facing a 3-bet before acting (cold 4-bet spot)');
+    if (raises.length === 2 && !limps.length && prior.every((a) => a.type !== 'call')) {
+      return { scenario: 'vs-cold-3bet', villainSeat: raises[1].seat, openTo: raises[0].to ?? null, threeBetTo: raises[1].to ?? null, reason: null };
+    }
+    return none(raises.length === 2 ? 'Facing a 3-bet with limpers or callers before acting' : 'Facing a 4-bet or more before acting');
   }
   if (heroPrior.length === 1 && heroPrior[0].type === 'raise' && raises.length === 2 && raises[0].seat === hero && !limps.length) {
     if (callsAfter(firstRaise) > 0) return none('Multiway 3-bet pot');
@@ -80,7 +90,7 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   const start = (s: number) => hand.seats.find((entry) => entry.seat === s)?.stack ?? null;
   const heroStack = start(seat);
   let depth: Units | null = null;
-  if (c.scenario === 'open') {
+  if (c.scenario === 'open' || c.scenario === 'vs-limpers') {
     const others = state.seats.filter((s) => s.seat !== seat && !s.folded).map((s) => start(s.seat));
     depth = heroStack === null || others.some((x) => x === null) ? null : Math.min(heroStack, Math.max(0, ...(others as number[])));
   } else if (c.villainSeat !== null) {
@@ -100,7 +110,7 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   const spot: SpotQuery | null = c.scenario && !forcedAllIn && !deadPosition
     ? { gameType: hand.settings.game.type, tableSize: hand.settings.tableSize, heroPosition, scenario: c.scenario, villainPosition,
       depth: chartDepth, openTo: chartOpen, threeBetTo: chartThreeBet,
-      blinds: chartBlinds }
+      blinds: chartBlinds, ...(c.others ? { others: c.others } : {}) }
     : null;
   if (spot?.gameType === 'tournament' && spot.tableSize === 2) {
     const sb = state.seats.find((s) => s.position === 'BTN/SB');
@@ -158,5 +168,10 @@ function describe(c: Classified, hero: string, villain: string | null): string {
   if (c.scenario === 'vs-3bet') return `${hero} opened ${bb(c.openTo)}, ${villain} 3-bet to ${bb(c.threeBetTo)}`;
   if (c.scenario === 'vs-limp') return `${hero} vs ${villain} limp`;
   if (c.scenario === 'vs-iso') return `${hero} limped, ${villain} raised to ${bb(c.threeBetTo)}`;
+  const count = (n: number | undefined, noun: string) => `${n ?? 0} ${noun}${(n ?? 0) === 1 ? '' : 's'}`;
+  if (c.scenario === 'vs-limpers') return `${hero} vs ${count(c.others, 'limper')}`;
+  if (c.scenario === 'vs-raise-limpers') return `${hero} vs ${villain} raise to ${bb(c.openTo)} over ${count(c.others, 'limper or caller')}`.replace('limper or callers', 'limpers or callers');
+  if (c.scenario === 'vs-open-callers') return `${hero} vs ${villain} open to ${bb(c.openTo)} and ${count(c.others, 'caller')}`;
+  if (c.scenario === 'vs-cold-3bet') return `${hero} vs a ${bb(c.openTo)} open and ${villain} 3-bet to ${bb(c.threeBetTo)}`;
   return `${hero}: ${c.reason}`;
 }
