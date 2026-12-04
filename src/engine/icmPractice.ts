@@ -1,6 +1,6 @@
+import { samplePreflopRunouts } from './allInEquity.ts';
 import { ALL_CARDS, isCard } from './cards.ts';
 import { dealCards, seededRandom } from './drill.ts';
-import { encodeRankCard, sevenCardRanker } from './evaluator.ts';
 import { newHand } from './hand.ts';
 import { icmEquity } from './icm.ts';
 import { bbSeat, positionNames, preflopOrder, sbSeat, seatAfter } from './positions.ts';
@@ -126,51 +126,18 @@ function rangeProbabilities(hero: [Card, Card], weights: ReadonlyMap<string, num
   const key = [a, b, ...ALL_CLASSES.map((hand) => weights.get(hand) ?? 0)].join('/');
   if (lastSample?.key === key) return lastSample.estimate;
   const available = ALL_CARDS.filter((card) => card !== a && card !== b);
-  const deck = available.map(encodeRankCard);
-  const combos: { first: number; second: number; ceiling: number }[] = [];
+  const combos: { cards: [Card, Card]; weight: number }[] = [];
   let totalWeight = 0;
-  for (let i = 0; i < deck.length; i++) {
-    for (let j = i + 1; j < deck.length; j++) {
+  for (let i = 0; i < available.length; i++) {
+    for (let j = i + 1; j < available.length; j++) {
       const weight = weights.get(cardsToClass(available[i], available[j])) ?? 0;
       if (!weight) continue;
       totalWeight += weight;
-      combos.push({ first: deck[i], second: deck[j], ceiling: totalWeight });
+      combos.push({ cards: [available[i], available[j]], weight });
     }
   }
   if (!combos.length) return { frequency: 0, probabilities: [0, 0, 0] };
-  const heroHand = [encodeRankCard(a), encodeRankCard(b), 0, 0, 0, 0, 0];
-  const villainHand = [0, 0, 0, 0, 0, 0, 0];
-  const rank = sevenCardRanker();
-  const random = seededRandom(ICM_REFERENCE.seed);
-  const counts = [0, 0, 0];
-  for (let trial = 0; trial < ICM_REFERENCE.trials; trial++) {
-    const roll = random() * totalWeight;
-    let low = 0;
-    let high = combos.length - 1;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (roll < combos[middle].ceiling) high = middle;
-      else low = middle + 1;
-    }
-    const { first, second } = combos[low];
-    villainHand[0] = first;
-    villainHand[1] = second;
-    // Draw a board without replacement, skipping the opponent's two cards.
-    for (let slot = 0; slot < 5; slot++) {
-      let index: number;
-      do {
-        index = slot + Math.floor(random() * (deck.length - slot));
-      } while (deck[index] === first || deck[index] === second);
-      const card = deck[index];
-      deck[index] = deck[slot];
-      deck[slot] = card;
-      heroHand[slot + 2] = card;
-      villainHand[slot + 2] = card;
-    }
-    const result = rank(heroHand) - rank(villainHand);
-    counts[result > 0 ? 0 : result === 0 ? 1 : 2]++;
-  }
-  const probabilities = counts.map((count) => count / ICM_REFERENCE.trials);
+  const probabilities = samplePreflopRunouts([a, b], combos, ICM_REFERENCE.trials, seededRandom(ICM_REFERENCE.seed));
   const frequency = totalWeight / (available.length * (available.length - 1) / 2 * 100);
   const estimate = { frequency, probabilities };
   lastSample = { key, estimate };

@@ -253,6 +253,8 @@ Chrome dealt successive new spots with a custom ante, bubble payouts, and a mixe
 
 For the small-blind QJo example, Chrome showed a 70.5% big-blind fold rate and a 1.49 BB shove advantage. The example prizes favored folding by $0.81, and winner takes all favored shoving by $7.34 with chip EV unchanged. Chrome checked missing payouts, the loss on the bubble, and saved attempts from both drills after reload. Rules tests also cover mixed calls with blockers, always-fold and always-call opponents, and a capped call with an odd chip on a tie.
 
+**Payout-aware review in tournament play.** A call or fold facing a heads-up all-in can show chip EV and ICM payout EV separately once payouts are locked and nine or fewer players remain. The review covers calls that close the betting and contest a single pot. It uses the saved opponent assumptions and the whole field's stacks, holding stacks at other tables fixed. Chrome played a staged bubble decision, saved a call worth about +4.3 BB in chip EV and −$3.76 in expected prize money, and reopened the values in the replay and losing-hand export. Engine tests verified that changing only payouts flips the payout verdict, that future cards and the opponent's actual cards leave the estimate unchanged, and that capped calls and odd chips on ties settle correctly.
+
 ## Milestone 6 — Full tournament practice
 
 Start with a full single-table tournament. Choose field size, starting stacks (including unequal stacks), payouts and a blind and ante schedule. Advance levels after a configurable number of completed hands. Rotate the button, carry stacks forward from each settled hand, handle eliminations and simultaneous finishes, and continue until the hero is eliminated or wins. Show the level, next blind increase, players remaining and the player's eventual finish and prize.
@@ -318,3 +320,15 @@ Table animations show deals, card flips, chip movement and payouts, and the deal
 Cards now deal one at a time. Live play shows the action in order, with a pause after each opponent action before the next. Chrome verified four individually paced folds in a cash hand, instant updates in Off mode, a new hyper hand, and resuming at the saved tournament decision after reload.
 
 Before relying on the tracker for ongoing use, verify local backup/export and restore of hands, settings, chart revisions, and attempts. Walk through a cash hand, a partial hyper hand, a mixed-frequency drill, and a simulated full hand in the desktop browser. Confirm that reopening the app preserves each result.
+
+**Release check ✅ (verified 2026-12-03).** The in-app browser ran the walkthrough on a copy of the working data file (2,074 hands, 32 tournaments, 904 chart revisions):
+
+- **Cash hand.** Logged SB A♠ Q♦: folds to the SB, a 3 BB raise and a BB fold, with a marked decision point. It saved complete at +1 BB.
+- **Partial hyper hand.** Started a 7-player Hyper with no late registration. After a call, the hand stopped at the hero's flop decision; reloading resumed there with 10 recorded actions.
+- **Mixed-frequency drill.** Calling with AQs as BB vs BTN open (rev 2: call 50%, 3-bet to 11 BB 50%) was graded "Supported (mixed strategy)".
+- **Simulated full hand.** Played BB against Rookies through the river and won 6.2 BB with two pair. It saved as a complete practice hand with its decision review.
+- **Settings.** Saved a 20-buy-in bankroll target. The bankroll counted the new event as a second active entry.
+
+`npm run backup` ran while the server was running, and the snapshot matched the live file row for row. The target was then changed to 30. The restore followed the README steps: stop the server, move the file and its WAL/SHM aside, copy the backup in, and restart.
+
+The restored app showed both new hands at the top of the library and replayed them to their last steps. The drill row and the 20-buy-in target were restored, and all 904 chart revisions were present. The paused hyper event reopened at the same flop decision and played on to a three-of-a-kind win, keeping 17,500 chips in play. After another reload, its saved replay stepped from that decision to the showdown.

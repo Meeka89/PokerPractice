@@ -8,8 +8,9 @@ import { replayHand } from './replay.ts';
 import { sevenMaxTournamentCharts } from './sevenMaxTournamentCharts.ts';
 import { advance, createSimulation, freshDealConfig, stepSeed } from './sim.ts';
 import { BUILT_IN_PRESETS } from './hand.ts';
-import { reviewPracticeDecision } from './practiceReview.ts';
+import { reviewPracticeDecision, reviewsForReplay } from './practiceReview.ts';
 import { actInTournament, dealTournamentHand, HYPER_DEFAULTS, newTournament, tournamentView, type Tournament, type TournamentProfiles } from './tournament.ts';
+import { tournamentCallIcm, type TournamentIcmContext } from './tournamentIcm.ts';
 import type { Card, HandAction } from './types.ts';
 
 const profiles = Object.fromEntries(defaultProfiles('2026-12-01T00:00:00.000Z').map((profile) =>
@@ -36,6 +37,98 @@ function stageHand(event: Tournament, buttonSeat: number, prior: HandAction[], h
 }
 
 describe('single-table hyper tournament', () => {
+  const bubblePayouts = [15000, 10000, 6500, 4500, 3000, 2000, 0];
+  function bubbleDecision(payouts = bubblePayouts, opponent: [Card, Card] = ['Kd', 'Kc']) {
+    const event = newTournament('bubble', 5, {
+      ...HYPER_DEFAULTS, stacks: [1200, 2400, 900, 400, 1400, 2000, 200], payouts, opponents: 'regular',
+      levels: [{ ...noAnte, sb: 51, ante: 100, anteType: 'bb' }],
+    }, profiles);
+    stageHand(event, 6, [
+      ...[2, 3, 4, 5].map((seat) => ({ seat, type: 'fold' as const })), { seat: 6, type: 'raise', to: 2000 }, { seat: 7, type: 'fold' },
+    ], [['As', 'Jd'], ['5s', '5h'], ['6s', '6h'], ['8s', '8h'], ['Ts', 'Th'], opponent, ['Qd', 'Qs']]);
+    return event;
+  }
+
+  it('saves the bubble call comparison for either action, using the decision-time prizes and no hidden cards', () => {
+    const withPayouts = (payouts: number[], type: 'call' | 'fold', opponent?: [Card, Card], future?: Card[]) => {
+      const event = JSON.parse(JSON.stringify(bubbleDecision(payouts, opponent))) as Tournament;
+      if (future) event.current!.sim.fullBoard = future;
+      const hand = actInTournament(event, { seat: 1, type }, profiles, [])!;
+      const [review] = reviewsForReplay(JSON.parse(JSON.stringify(hand)), { charts: [] });
+      return { net: event.history[0].net, facts: review.facts };
+    };
+    const loss = withPayouts(bubblePayouts, 'call');
+    const win = withPayouts(bubblePayouts, 'call', ['Kh', 'Qh']);
+    const betterRunout = withPayouts(bubblePayouts, 'call', ['Kd', 'Kc'], ['Ah', 'Jc', '7s', '9h', '4d']);
+    expect(loss.net).toBe(-1200);
+    expect(win.net).toBeGreaterThan(0);
+    expect(betterRunout.net).toBeGreaterThan(0);
+    expect(loss.facts).toEqual(win.facts);
+    expect(loss.facts).toEqual(betterRunout.facts);
+    expect(loss.facts).toEqual(withPayouts(bubblePayouts, 'fold').facts);
+    const winnerTakesAll = [bubblePayouts.reduce((sum, prize) => sum + prize, 0), 0, 0, 0, 0, 0, 0];
+    const topPrize = withPayouts(winnerTakesAll, 'call');
+    const fact = (review: typeof loss, label: string) => review.facts!.find((entry) => entry.label === label)?.value;
+    expect(fact(loss, 'Modeled call EV vs fold')).toBe('+≈4.3 BB before rake');
+    expect(fact(topPrize, 'Modeled call EV vs fold')).toBe(fact(loss, 'Modeled call EV vs fold'));
+    expect(fact(loss, 'ICM call EV vs fold')).toBe('-$3.76');
+    expect(fact(topPrize, 'ICM call EV vs fold')).toMatch(/^\+\$/);
+    expect(fact(loss, 'Remaining payouts')).toContain('$0.00');
+    expect(fact(loss, 'Stacks at start of hand')).toContain('Player 7 200 chips');
+  });
+
+  it('uses the same payout snapshot for a turn all-in and evaluates only the cards shown on the turn', () => {
+    const event = bubbleDecision();
+    const { sim } = event.current!;
+    sim.hand.actions[4].to = 250;
+    sim.hand.actions.push({ seat: 1, type: 'call' },
+      { seat: 1, type: 'check' }, { seat: 6, type: 'check' },
+      { seat: 1, type: 'check' }, { seat: 6, type: 'bet', to: 1750 });
+    sim.fullBoard = ['As', '4d', '7s', '9h', 'Jc'];
+    sim.hand.holeCards[1] = ['Ac', 'Jd'];
+    expect(advance(sim, profiles).kind).toBe('hero');
+    expect(sim.hand.board).toEqual(['As', '4d', '7s', '9h']);
+    const hand = actInTournament(event, { seat: 1, type: 'call' }, profiles, [])!;
+    expect(hand.decisionReviews?.[0]).toMatchObject({ street: 'turn', kind: 'postflop', facts: expect.arrayContaining([
+      { label: 'Modeled call EV vs fold', value: expect.stringContaining('BB before rake') },
+      { label: 'ICM call EV vs fold', value: expect.stringContaining('$') },
+      { label: 'ICM assumptions', value: expect.stringContaining('All remaining runouts') },
+    ]) });
+  });
+
+  it('keeps ordinary river calls out of the all-in payout review', () => {
+    const event = bubbleDecision();
+    const { sim } = event.current!;
+    sim.hand.actions[4].to = 250;
+    sim.hand.actions.push({ seat: 1, type: 'call' },
+      { seat: 1, type: 'check' }, { seat: 6, type: 'check' },
+      { seat: 1, type: 'check' }, { seat: 6, type: 'check' },
+      { seat: 1, type: 'check' }, { seat: 6, type: 'bet', to: 100 });
+    expect(advance(sim, profiles).kind).toBe('hero');
+    const hand = actInTournament(event, { seat: 1, type: 'call' }, profiles, [])!;
+    const facts = hand.decisionReviews![0].facts!;
+    expect(facts.some(({ label }) => label === 'Modeled call EV vs fold')).toBe(true);
+    expect(facts.some(({ label }) => label.startsWith('ICM'))).toBe(false);
+  });
+
+  it('settles the capped call and odd split with the entire field, including two off-table stacks', () => {
+    const event = bubbleDecision();
+    const { hand } = event.current!.sim;
+    const call = replayHand({ ...hand, actions: [...hand.actions, { seat: hand.heroSeat, type: 'call' }] });
+    const context: TournamentIcmContext = { players: [...event.players, { seat: 8, stack: 30 }, { seat: 9, stack: 90 }],
+      lineup: event.current!.lineup, payouts: [...event.config.payouts, 0, 0] };
+    const showdown = { state: call.final!, pot: call.frames.at(-1)!.potTotal, opponent: 6 };
+    const result = tournamentCallIcm(hand, ['As', 'Jd'], [], showdown, [0, 1, 0], context)!;
+    expect(result.scenarios.map((stacks) => [stacks[0], stacks[5]])).toEqual([[1000, 2251], [2351, 900], [1176, 2075], [0, 3251]]);
+    expect(result.scenarios.every((stacks) => stacks.slice(-2).join() === '30,90')).toBe(true);
+    expect(result.callEquity).toBe(result.callOutcomes[1]);
+    expect(tournamentCallIcm(hand, ['As', 'Jd'], [], showdown, [0, 1, 0], { ...context, payouts: null })).toBeNull();
+    const pending = reviewPracticeDecision(hand, replayHand(hand), { seat: 1, type: 'call' }, {
+      charts: [], profiles, tournamentIcm: { ...context, payouts: null },
+    });
+    expect(pending?.facts).toEqual([{ label: 'ICM review unavailable', value: expect.stringContaining('late registration') }]);
+  });
+
   it('plays the four-handed first action and button response against the six-max cutoff charts', () => {
     const now = '2026-12-01T00:00:00.000Z';
     const charts = lowStakesCharts(now).map((chart) => ({ chart, revision: 1, savedAt: now, note: '' }));

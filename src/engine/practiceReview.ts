@@ -2,7 +2,7 @@ import { boardCardsForStreet, isCard } from './cards.ts';
 import { actionForChartOption, classFrequencies, gradeAction, isAllIn, matchChart, rangeOptionForAction, uncoveredReason, type ChartRevision } from './charts.ts';
 import { preflopContext } from './decisions.ts';
 import { formatBB } from './money.ts';
-import { reviewPostflop, type DecisionReferences } from './postflopReview.ts';
+import { preflopIcmFacts, reviewPostflop, type DecisionReferences } from './postflopReview.ts';
 import { cardsToClass } from './range.ts';
 import { checkAction, replayHand, type Replay } from './replay.ts';
 import { UNITS_PER_BB, type Card, type ChartDeparture, type HandAction, type HandRecord, type PracticeDecisionReview, type Street } from './types.ts';
@@ -34,6 +34,8 @@ export function reviewPracticeDecision(
 
   const hero = cards as [Card, Card];
   if (street !== 'preflop') return { ...base, ...reviewPostflop(hand, before, action, hero, board, references) };
+  const facts = preflopIcmFacts(hand, before, action, hero, references);
+  const preflop = facts ? { ...base, facts } : base;
 
   const { spot, situation } = preflopContext(hand, before.positions, state, hand.heroSeat, hand.actions);
   const origin = hand.origin.kind === 'simulated' ? hand.origin : null;
@@ -53,7 +55,7 @@ export function reviewPracticeDecision(
     const reason = start && !pinned ? 'The selected chart revision is unavailable' : !spot ? situation : matchChart(pool, spot)
       ? 'The chart’s supported actions are unavailable with the actual stacks and betting rights'
       : uncoveredReason(pool, spot);
-    return { ...base, kind: 'uncovered', frequency: null, alternatives: [], reference: 'Preflop chart unavailable', explanation: `${reason}.` };
+    return { ...preflop, kind: 'uncovered', frequency: null, alternatives: [], reference: 'Preflop chart unavailable', explanation: `${reason}.` };
   }
   const option = rangeOptionForAction(revision.chart, legal, action, bb, match.depthDifference ?? 0);
   const chartSize = action.to === undefined ? null : action.to * UNITS_PER_BB / bb;
@@ -75,7 +77,7 @@ export function reviewPracticeDecision(
     return { ...entry, label: amount === legal.maxTo ? `All-in (${formatBB(amount, bb)})` : `Raise to ${formatBB(amount, bb)}` };
   });
   return {
-    ...base, kind: 'chart', chart: { id: revision.chart.id, revision: revision.revision },
+    ...preflop, kind: 'chart', chart: { id: revision.chart.id, revision: revision.revision },
     ...(grade.departure ? { departure: grade.departure } : {}),
     chosen: option && option.to !== chartSize ? base.chosen : grade.chosenLabel,
     frequency: grade.chosenFrequency, alternatives,
@@ -123,6 +125,8 @@ export function reviewsForReplay(
     }
     const review = reviewPracticeDecision(spot, before, entry.action, references);
     if (!review) continue;
+    // A newly available chart can cover an old decision without replacing its saved ICM evidence.
+    if (original?.kind === 'uncovered' && original.street === 'preflop' && original.facts?.length) review.facts = original.facts;
     if (review.kind === 'chart' && review.chart?.id !== references.startingChart?.chart.id) {
       review.reference = `Current library · ${review.reference}`;
     }

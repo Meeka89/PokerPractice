@@ -96,6 +96,8 @@ Open **MTT registration preview** from **Tournaments** to step through regular r
 
 ## Final-table ICM practice
 
+During tournament play, supported heads-up all-in decisions show chip EV in BB and ICM payout EV in dollars in the decision review. This applies when the call closes the betting in a single pot, payouts are locked, and nine or fewer players remain. The estimate uses the opponent model and the field stacks at that decision. The review is saved with the replay and included in the copied hand history.
+
 Open **Play → ICM practice** with seven players remaining. Use **Decision spot** to face a button shove in the big blind or to shove or fold from the small blind after everyone folds. **Your decision** comes first. Edit the stacks, blinds, ante, cards, and opponent range under **Spot setup**, and the prizes under **Payouts**. In the small-blind spot, the review shows how often the big blind folds and how each response contributes to the value of shoving.
 
 The review compares chip EV in BB and expected prize money in dollars. **Winner takes all** keeps the same prize pool and puts it all in first place. Enter a zero prize for any unpaid place. The most recent 50 decisions can be reopened with the original spot, assumptions, and review.

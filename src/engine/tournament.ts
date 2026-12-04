@@ -693,7 +693,13 @@ export function actInTournament(
 ): HandRecord | null {
   if (!tournament.current || currentDone(tournament) || tournament.players[HERO - 1].finish) throw new TournamentError('There is no decision to play.');
   const sim = { ...tournament.current.sim, preflopCharts: charts };
-  const review = reviewPracticeDecision(sim.hand, replayHand(sim.hand), action, { charts, profiles });
+  const players = tournament.players.filter((player) => player.stack > 0);
+  const registration = tournamentRegistrationView(tournament);
+  const schedule = registration?.payouts ?? tournament.config.payouts;
+  const payouts = registration && registration.phase !== 'closed' ? null : players.map((_, place) => schedule[place] ?? 0);
+  const review = reviewPracticeDecision(sim.hand, replayHand(sim.hand), action, {
+    charts, profiles, tournamentIcm: { players, payouts, lineup: tournament.current.lineup },
+  });
   const status = heroAct(sim, action, profiles);
   if ('error' in status) throw new TournamentError(status.error);
   if (review) (sim.hand.decisionReviews ??= []).push(review);
