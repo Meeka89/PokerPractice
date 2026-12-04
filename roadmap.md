@@ -320,3 +320,15 @@ Table animations show deals, card flips, chip movement and payouts, and the deal
 Cards now deal one at a time. Live play shows the action in order, with a pause after each opponent action before the next. Chrome verified four individually paced folds in a cash hand, instant updates in Off mode, a new hyper hand, and resuming at the saved tournament decision after reload.
 
 Before relying on the tracker for ongoing use, verify local backup/export and restore of hands, settings, chart revisions, and attempts. Walk through a cash hand, a partial hyper hand, a mixed-frequency drill, and a simulated full hand in the desktop browser. Confirm that reopening the app preserves each result.
+
+**Release check ✅ (verified 2026-12-03).** The in-app browser ran the walkthrough on a copy of the working data file (2,074 hands, 32 tournaments, 904 chart revisions):
+
+- **Cash hand.** Logged SB A♠ Q♦: folds to the SB, a 3 BB raise and a BB fold, with a marked decision point. It saved complete at +1 BB.
+- **Partial hyper hand.** Started a 7-player Hyper with no late registration. After a call, the hand stopped at the hero's flop decision; reloading resumed there with 10 recorded actions.
+- **Mixed-frequency drill.** Calling with AQs as BB vs BTN open (rev 2: call 50%, 3-bet to 11 BB 50%) was graded "Supported (mixed strategy)".
+- **Simulated full hand.** Played BB against Rookies through the river and won 6.2 BB with two pair. It saved as a complete practice hand with its decision review.
+- **Settings.** Saved a 20-buy-in bankroll target. The bankroll counted the new event as a second active entry.
+
+`npm run backup` ran while the server was running, and the snapshot matched the live file row for row. The target was then changed to 30. The restore followed the README steps: stop the server, move the file and its WAL/SHM aside, copy the backup in, and restart.
+
+The restored app showed both new hands at the top of the library and replayed them to their last steps. The drill row and the 20-buy-in target were restored, and all 904 chart revisions were present. The paused hyper event reopened at the same flop decision and played on to a three-of-a-kind win, keeping 17,500 chips in play. After another reload, its saved replay stepped from that decision to the showdown.
