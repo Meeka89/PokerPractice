@@ -6,7 +6,7 @@
 import { MAX_OTHERS, seatsBefore, type Chart, type ChartSpot, type MultiwayScenario } from './charts.ts';
 import { makeStudyChart } from './lowStakesCharts.ts';
 import { preflopOrder } from './positions.ts';
-import { remainingCalls } from './range.ts';
+import { ALL_CLASSES, parseRange } from './range.ts';
 import { UNITS_PER_BB } from './types.ts';
 
 export const MULTIWAY_TIERS = [10, 20, 35, 60] as const;
@@ -19,12 +19,14 @@ type Group = 'EP' | 'CO' | 'BTN' | 'SB' | 'BB';
 const groupOf = (position: string): Group =>
   position === 'CO' || position === 'BTN' || position === 'SB' || position === 'BB' ? position : 'EP';
 
-/** Hands that continue, and the parts of them that raise to the chart's size or move all-in. Calls are the remainder. */
-interface Plan { continue: string; raise?: string; jam?: string }
+/**
+ * The hands that raise to the chart's size, move all-in, or call (limp behind, complete, or flat). A call only fills
+ * what the raise and all-in leave, so a call range can include hands that also raise part of the time.
+ */
+interface Plan { call?: string; raise?: string; jam?: string }
 
 const SB_COMPLETE_WIDE = '22+, A2s+, A2o+, K2s+, K7o+, Q4s+, Q9o+, J6s+, J9o+, T6s+, T9o, 96s+, 98o, 85s+, 75s+, 64s+, 53s+, 43s';
 const SB_COMPLETE_SHORT = '22+, A2s+, A2o+, K2s+, K5o+, Q2s+, Q8o+, J5s+, J8o+, T6s+, T8o+, 96s+, 98o, 85s+, 87o, 75s+, 64s+, 53s+, 43s';
-const join = (...ranges: (string | undefined)[]) => ranges.filter(Boolean).join(', ');
 
 /* ---------------- Facing limpers: iso-raise, limp behind, or fold (the big blind checks) ---------------- */
 
@@ -36,42 +38,38 @@ function limpersPlan(group: Group, tier: Tier, others: number): Plan {
         SB: '55+, A8s+, ATo+, KTs+, QJs, KQo', BB: '55+, A8s+, ATo+, KTs+, KQo' }[group]
       : { EP: '55+, A8s+, ATo+, KTs+, QJs, KQo', CO: '44+, A5s+, A9o+, K9s+, QTs+, JTs, KJo+', BTN: '33+, A2s+, A8o+, K8s+, Q9s+, J9s+, T9s, KTo+, QJo',
         SB: '33+, A2s+, A7o+, K8s+, Q9s+, J9s+, T9s, KTo+, QJo', BB: '44+, A7s+, A9o+, KTs+, QJs, KJo+' }[group];
-    return { continue: join(jam, group === 'SB' ? SB_COMPLETE_SHORT : undefined), jam };
+    return { jam, call: group === 'SB' ? SB_COMPLETE_SHORT : undefined };
   }
   if (tier === 20) {
-    const plans: Record<Group, Plan> = many ? {
-      EP: { raise: 'TT+, AQs+, AKo', jam: '77-99, AJs, ATs:50, AQo, KQs', continue: '22-66:50, T9s:50, 98s:50, 87s:50, 76s:50' },
-      CO: { raise: 'TT+, AQs+, AKo', jam: '77-99, AJs, ATs:50, AQo, KQs', continue: '22-66:50, T9s:50, 98s:50, 87s:50, 76s:50' },
-      BTN: { raise: '99+, AJs+, KQs, AQo+', jam: '66-88, A9s-ATs, AJo, KJs, QJs', continue: '22-55, A2s-A5s:50, T9s, 98s, 87s, 76s, 65s:50' },
-      SB: { raise: '99+, AJs+, KQs, AQo+', jam: '66-88, A8s-ATs, AJo, KJs', continue: SB_COMPLETE_WIDE },
-      BB: { raise: '99+, AJs+, KQs, AQo+', jam: '66-88, A9s-ATs, AJo, KJs:50', continue: '' },
+    return (many ? {
+      EP: { raise: 'TT+, AQs+, AKo', jam: '77-99, AJs, ATs:50, AQo, KQs', call: '22-66:50, T9s:50, 98s:50, 87s:50, 76s:50' },
+      CO: { raise: 'TT+, AQs+, AKo', jam: '77-99, AJs, ATs:50, AQo, KQs', call: '22-66:50, ATs, T9s:50, 98s:50, 87s:50, 76s:50' },
+      BTN: { raise: '99+, AJs+, KQs, AQo+', jam: '66-88, A9s-ATs, AJo, KJs, QJs', call: '22-55, A6s-A8s, A2s-A5s:50, T9s, 98s, 87s, 76s, 65s:50' },
+      SB: { raise: '99+, AJs+, KQs, AQo+', jam: '66-88, A8s-ATs, AJo, KJs', call: SB_COMPLETE_WIDE },
+      BB: { raise: '99+, AJs+, KQs, AQo+', jam: '66-88, A9s-ATs, AJo, KJs:50' },
     } : {
-      EP: { raise: '99+, AJs+, AQo+, KQs', jam: '66-88, ATs, A9s:50, AJo, KJs, QJs:50', continue: '22-55:50, T9s:50, 98s:50, 87s:50' },
-      CO: { raise: '88+, ATs+, KJs+, AJo+, KQo', jam: '55-77, A8s-A9s, ATo, KTs, QJs, JTs:50', continue: '22-44:50, T9s, 98s:50, 87s:50, 76s:50' },
+      EP: { raise: '99+, AJs+, AQo+, KQs', jam: '66-88, ATs, A9s:50, AJo, KJs, QJs:50', call: '22-55:50, A9s, T9s:50, 98s:50, 87s:50' },
+      CO: { raise: '88+, ATs+, KJs+, AJo+, KQo', jam: '55-77, A8s-A9s, ATo, KTs, QJs, JTs:50', call: '22-44:50, JTs, T9s, 98s:50, 87s:50, 76s:50' },
       BTN: { raise: '77+, A9s+, KTs+, QTs+, JTs, ATo+, KJo+, QJo', jam: '44-66, A2s-A8s, A8o-A9o, K9s, KTo',
-        continue: '22-33, Q9s, J9s, T9s, 98s, 87s, 76s, 65s, K5s-K8s:50' },
-      SB: { raise: '88+, ATs+, KTs+, QJs, AJo+, KQo', jam: '55-77, A2s-A9s, A8o-ATo, K9s, KJo, QTs:50', continue: SB_COMPLETE_WIDE },
-      BB: { raise: '88+, ATs+, KJs+, QJs, AJo+, KQo', jam: '55-77, A2s-A9s:50, A9o-ATo, KTs, KJo:50', continue: '' },
-    };
-    const plan = plans[group];
-    return { ...plan, continue: join(plan.raise, plan.jam, plan.continue) };
+        call: '22-33, Q9s, J9s, T9s, 98s, 87s, 76s, 65s, K5s-K8s:50' },
+      SB: { raise: '88+, ATs+, KTs+, QJs, AJo+, KQo', jam: '55-77, A2s-A9s, A8o-ATo, K9s, KJo, QTs:50', call: SB_COMPLETE_WIDE },
+      BB: { raise: '88+, ATs+, KJs+, QJs, AJo+, KQo', jam: '55-77, A2s-A9s:50, A9o-ATo, KTs, KJo:50' },
+    })[group];
   }
-  const plans: Record<Group, Plan> = many ? {
-    EP: { raise: 'TT+, AQs+, AKo, KQs:50', continue: '22-99, A2s-AJs, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s:50' },
-    CO: { raise: 'TT+, AQs+, AKo, KQs:50', continue: '22-99, A2s-AJs, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s:50' },
-    BTN: { raise: '99+, AJs+, KQs, AQo+', continue: '22-88, A2s-ATs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, AJo:50, KQo:50' },
-    SB: { raise: '99+, AJs+, KQs, AQo+', continue: SB_COMPLETE_WIDE },
-    BB: { raise: '99+, AJs+, KQs, AQo+, A5s:25', continue: '' },
+  return (many ? {
+    EP: { raise: 'TT+, AQs+, AKo, KQs:50', call: '22-99, A2s-AJs, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s:50' },
+    CO: { raise: 'TT+, AQs+, AKo, KQs:50', call: '22-99, A2s-AJs, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s, 65s:50' },
+    BTN: { raise: '99+, AJs+, KQs, AQo+', call: '22-88, A2s-ATs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, AJo:50, KQo:50' },
+    SB: { raise: '99+, AJs+, KQs, AQo+', call: SB_COMPLETE_WIDE },
+    BB: { raise: '99+, AJs+, KQs, AQo+, A5s:25' },
   } : {
-    EP: { raise: '88+, ATs+, KJs+, QJs:50, AQo+, KQo:50', continue: '22-77, A2s-A9s:50, KTs, QTs, JTs, T9s, 98s, 87s, 76s:50' },
-    CO: { raise: '77+, A9s+, A5s, KTs+, QTs+, JTs, AJo+, KQo', continue: '22-66, A2s-A4s, A6s-A8s, K9s, Q9s, J9s, T9s, 98s, 87s, 76s, 65s' },
+    EP: { raise: '88+, ATs+, KJs+, QJs:50, AQo+, KQo:50', call: '22-77, A2s-A9s:50, KTs, QTs, QJs, JTs, T9s, 98s, 87s, 76s:50' },
+    CO: { raise: '77+, A9s+, A5s, KTs+, QTs+, JTs, AJo+, KQo', call: '22-66, A2s-A4s, A6s-A8s, K9s, Q9s, J9s, T9s, 98s, 87s, 76s, 65s' },
     BTN: { raise: '66+, A7s+, A5s-A4s, K9s+, Q9s+, J9s+, T9s, ATo+, KJo+, QJo',
-      continue: '22-55, A2s-A3s, A6s, K5s-K8s, Q8s, J8s, T8s, 97s+, 86s+, 75s+, 64s+, 54s, A9o:50, KTo:50, QTo:50, JTo' },
-    SB: { raise: '88+, ATs+, KTs+, QJs, AJo+, KQo, A5s:50', continue: SB_COMPLETE_WIDE },
-    BB: { raise: '88+, ATs+, KTs+, QJs, AJo+, KQo, A5s:50, 76s:25', continue: '' },
-  };
-  const plan = plans[group];
-  return { ...plan, continue: join(plan.raise, plan.continue) };
+      call: '22-55, A2s-A3s, A6s, K5s-K8s, Q8s, J8s, T8s, 97s+, 86s+, 75s+, 64s+, 54s, A9o:50, KTo:50, QTo:50, JTo' },
+    SB: { raise: '88+, ATs+, KTs+, QJs, AJo+, KQo, A5s:50', call: SB_COMPLETE_WIDE },
+    BB: { raise: '88+, ATs+, KTs+, QJs, AJo+, KQo, A5s:50, 76s:25' },
+  })[group];
 }
 
 /* ---------------- Facing a raise over limpers: 3-bet, call, or fold ---------------- */
@@ -79,41 +77,45 @@ function limpersPlan(group: Group, tier: Tier, others: number): Plan {
 type Seat = 'IP' | 'SB' | 'BB';
 const seatOf = (group: Group): Seat => group === 'SB' || group === 'BB' ? group : 'IP';
 
-function raiseOverLimpersPlan(seat: Seat, tier: Tier, others: number, facingShove: boolean): Plan {
+/** Calling an all-in depends on the price and the players behind, not on whether the others limped or called. */
+function facingAllInPlan(seat: Seat, tier: Tier, others: number): Plan {
   const many = others >= MAX_OTHERS;
-  if (facingShove) {
-    const call = {
-      10: many ? '66+, A9s+, AJo+, KQs' : seat === 'BB' ? '44+, A5s+, A9o+, KTs+, QJs, KJo+' : '55+, A7s+, ATo+, KTs+, KQo',
-      20: many ? '99+, AJs+, AQo+' : seat === 'BB' ? '77+, A9s+, ATo+, KJs+, KQo' : '88+, ATs+, AJo+, KQs',
-      35: many ? 'JJ+, AKs, AKo' : seat === 'BB' ? 'TT+, AJs+, AQo+' : 'TT+, AQs+, AKo',
-      60: 'JJ+, AKs, AKo',
-    }[tier];
-    return { continue: call };
-  }
+  return { call: {
+    10: many ? '66+, A9s+, AJo+, KQs' : seat === 'BB' ? '44+, A5s+, A9o+, KTs+, QJs, KJo+' : '55+, A7s+, ATo+, KTs+, KQo',
+    20: many ? '99+, AJs+, AQo+' : seat === 'BB' ? '77+, A9s+, ATo+, KJs+, KQo' : '88+, ATs+, AJo+, KQs',
+    35: many ? 'JJ+, AKs, AKo' : seat === 'BB' ? 'TT+, AJs+, AQo+' : 'TT+, AQs+, AKo',
+    60: 'JJ+, AKs, AKo',
+  }[tier] };
+}
+
+function raiseOverLimpersPlan(seat: Seat, tier: Tier, others: number): Plan {
+  const many = others >= MAX_OTHERS;
   if (tier === 10) {
     const jam = many ? seat === 'BB' ? '66+, A8s+, ATo+, KTs+, KQo' : '77+, A9s+, AJo+, KJs+'
       : seat === 'BB' ? '55+, A7s+, A9o+, KTs+, QJs, KJo+' : '66+, A8s+, ATo+, KTs+, KQo';
-    return { jam, continue: join(jam, seat === 'BB' ? '22-44, A2s-A6s, K8s-K9s, QTs, JTs, T9s' : undefined) };
+    return { jam, call: seat === 'BB' ? '22-55, A2s-A7s, K8s-K9s, QTs, JTs, T9s' : undefined };
   }
   if (tier === 20) {
-    const jam = many ? '99+, AJs+, AQo+, KQs' : '88+, ATs+, AJo+, KQs, A5s-A4s:50';
-    const call = {
-      IP: many ? '22-88, T9s, 98s, JTs, QJs' : '22-77, A9s:50, KJs, QJs, JTs, T9s, 98s:50',
-      SB: many ? '22-88, JTs, QJs' : '22-77, KJs, QJs, JTs, T9s',
-      BB: many ? '22-88, A2s-ATs, KTs+, QJs, JTs, T9s, 98s, 87s, 76s' : '22-77, A2s-A9s, K9s-KJs, QTs+, J9s+, T9s, 98s, 87s, 76s, ATo:50, KQo:50',
-    }[seat];
-    return { jam, continue: join(jam, call) };
+    return {
+      jam: many ? '99+, AJs+, AQo+, KQs' : '88+, ATs+, AJo+, KQs, A5s-A4s:50',
+      call: {
+        IP: many ? '22-88, T9s, 98s, JTs, QJs' : '22-77, A9s:50, KJs, QJs, JTs, T9s, 98s:50',
+        SB: many ? '22-88, JTs, QJs' : '22-77, KJs, QJs, JTs, T9s',
+        BB: many ? '22-88, A2s-ATs, KTs+, QJs, JTs, T9s, 98s, 87s, 76s' : '22-77, A2s-A9s, K9s-KJs, QTs+, J9s+, T9s, 98s, 87s, 76s, ATo:50, KQo:50',
+      }[seat],
+    };
   }
-  const raise = tier === 35 ? many ? 'JJ+, AKs, AKo, AQs:50' : 'TT+, AQs+, AKo, A5s:50'
-    : many ? 'QQ+, AKs, AKo, AQs:25, A5s:25' : 'QQ+, AKs, AKo, AQs:50, A5s:50, A4s:25';
-  const call = {
-    IP: tier === 35 ? many ? '22-TT, ATs-AQs, KJs+, QJs, JTs, T9s, 98s' : '22-99, ATs-AJs, KTs+, QTs+, JTs, T9s, 98s, 87s:50, AQo:50, KQo:25'
-      : '22-JJ, ATs-AQs, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s:50, AQo, KQo:50',
-    SB: tier === 35 ? '22-99, ATs-AJs, KTs+, QJs, JTs, T9s, AQo:50' : '22-JJ, ATs-AQs, KJs+, QJs, JTs, T9s, AQo',
-    BB: tier === 35 ? '22-99, A2s-AJs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, AJo-AQo, KQo, KJo:50'
-      : '22-JJ, A2s-AQs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo-AQo, KJo+, QJo:50',
-  }[seat];
-  return { raise, continue: join(raise, call) };
+  return {
+    raise: tier === 35 ? many ? 'JJ+, AKs, AKo, AQs:50' : 'TT+, AQs+, AKo, A5s:50'
+      : many ? 'QQ+, AKs, AKo, AQs:25, A5s:25' : 'QQ+, AKs, AKo, AQs:50, A5s:50, A4s:25',
+    call: {
+      IP: tier === 35 ? '22-TT, ATs-AQs, KTs+, QTs+, JTs, T9s, 98s, 87s:50, AQo:50, KQo:25'
+        : '22-JJ, ATs-AQs, KTs+, QTs+, JTs, T9s, 98s, 87s, 76s:50, AQo, KQo:50',
+      SB: tier === 35 ? '22-TT, ATs-AQs, KTs+, QJs, JTs, T9s, AQo:50' : '22-JJ, ATs-AQs, KJs+, QJs, JTs, T9s, AQo',
+      BB: tier === 35 ? '22-TT, A2s-AQs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 76s, 65s, AJo-AQo, KQo, KJo:50'
+        : '22-JJ, A2s-AQs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, ATo-AQo, KJo+, QJo:50',
+    }[seat],
+  };
 }
 
 /* ---------------- Facing an open and callers: squeeze, overcall, or fold ---------------- */
@@ -123,37 +125,39 @@ function openCallersPlan(seat: Seat, tier: Tier, others: number): Plan {
   if (tier === 10) {
     const jam = many ? seat === 'BB' ? '66+, A8s+, ATo+, KTs+, KQo' : '77+, A9s+, AJo+, KJs+, KQo:50'
       : seat === 'BB' ? '55+, A7s+, A9o+, K9s+, QTs+, JTs, KJo+' : '66+, A8s+, ATo+, KTs+, QJs, KQo';
-    const bbCall = '22-55, A2s-A7s, K2s-KTs, Q6s+, J7s+, T7s+, 97s+, 86s+, 76s, 65s, 54s, A2o-A9o, K9o-KJo, QTo+, JTo';
-    return { jam, continue: join(jam, seat === 'BB' ? bbCall : undefined) };
+    const bbCall = '22-66, A2s-A8s, K2s-KTs, Q6s+, J7s+, T7s+, 97s+, 86s+, 76s, 65s, 54s, A2o-A9o, K9o-KJo, QTo+, JTo';
+    return { jam, call: seat === 'BB' ? bbCall : undefined };
   }
   if (tier === 20) {
-    const jam = many ? '99+, AJs+, AQo+, KQs, 88:50' : seat === 'BB' ? '77+, A9s+, ATo+, KJs+, KQo, A5s-A2s:50' : '88+, ATs+, AJo+, KQs, A5s-A4s:50, 77:50';
-    const call = {
-      IP: many ? '22-77, KJs, QJs, JTs, T9s, 98s, 87s, 76s' : '22-66, 77:50, A9s, KJs, QJs, JTs, T9s, 98s, 87s:50',
-      SB: many ? '22-77, QJs, JTs, T9s, 98s' : '22-66, KJs, QJs, JTs, T9s, 98s',
-      BB: '22-66, A2s-A8s, K5s-KTs, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, A2o-A9o, KTo-KJo, QTo+, JTo, T9o:50',
-    }[seat];
-    return { jam, continue: join(jam, call) };
+    return {
+      jam: many ? '99+, AJs+, AQo+, KQs, 88:50' : seat === 'BB' ? '77+, A9s+, ATo+, KJs+, KQo, A5s-A2s:50' : '88+, ATs+, AJo+, KQs, A5s-A4s:50, 77:50',
+      call: {
+        IP: many ? '22-88, KJs, QJs, JTs, T9s, 98s, 87s, 76s' : '22-77, A9s, KJs, QJs, JTs, T9s, 98s, 87s:50',
+        SB: many ? '22-88, QJs, JTs, T9s, 98s' : '22-77, KJs, QJs, JTs, T9s, 98s',
+        BB: '22-88, A2s-ATs, K5s-KTs, Q8s+, J8s+, T8s+, 97s+, 86s+, 75s+, 64s+, 54s, A2o-A9o, KTo-KJo, QTo+, JTo, T9o:50',
+      }[seat],
+    };
   }
-  const raise = tier === 35 ? many ? 'QQ+, AKs, AKo, A5s:50, AQs:50' : 'JJ+, AQs+, AKo, A5s:50, A4s:50, KQs:25'
-    : many ? 'QQ+, AKs, AKo, AQs:50, A5s:50' : 'QQ+, AKs, AKo, AQs:50, A5s:50, A4s:25, 76s:25';
-  const call = {
-    IP: tier === 35 ? '22-TT, A6s-AJs:50, KTs+, QTs+, J9s+, T9s, 98s, 87s, 76s, 65s:50, AQo:50, KQo:50'
-      : '22-JJ, A2s-AQs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, AJo-AQo, KQo',
-    SB: tier === 35 ? '22-TT, ATs-AJs, KJs+, QJs, JTs, T9s, 98s:50' : '22-JJ, ATs-AQs, KJs+, QJs, JTs, T9s, 98s, 87s:50, AQo:50',
-    BB: '22-JJ, A2s-AQs, K5s+, Q7s+, J7s+, T7s+, 96s+, 85s+, 75s+, 64s+, 54s, 43s:50, A8o-AQo, KTo+, QTo+, JTo, T9o:50',
-  }[seat];
-  return { raise, continue: join(raise, call) };
+  return {
+    raise: tier === 35 ? many ? 'QQ+, AKs, AKo, A5s:50, AQs:50' : 'JJ+, AQs+, AKo, A5s:50, A4s:50, KQs:25'
+      : many ? 'QQ+, AKs, AKo, AQs:50, A5s:50' : 'QQ+, AKs, AKo, AQs:50, A5s:50, A4s:25, 76s:25',
+    call: {
+      IP: tier === 35 ? '22-JJ, A6s-AJs:50, AQs, KTs+, QTs+, J9s+, T9s, 98s, 87s, 76s, 65s:50, AQo:50, KQo:50'
+        : '22-JJ, A2s-AQs, K9s+, Q9s+, J9s+, T8s+, 97s+, 86s+, 75s+, 65s, 54s, AJo-AQo, KQo',
+      SB: tier === 35 ? '22-JJ, ATs-AQs, KJs+, QJs, JTs, T9s, 98s:50' : '22-JJ, ATs-AQs, KJs+, QJs, JTs, T9s, 98s, 87s:50, AQo:50',
+      BB: '22-JJ, A2s-AQs, K5s+, Q7s+, J7s+, T7s+, 96s+, 85s+, 75s+, 64s+, 54s, 43s:50, A8o-AQo, KTo+, QTo+, JTo, T9o:50',
+    }[seat],
+  };
 }
 
 /* ---------------- Facing an open and a 3-bet: 4-bet, cold call, or fold ---------------- */
 
 function cold3BetPlan(tier: Tier, facingShove: boolean): Plan {
-  if (facingShove) return { continue: { 10: 'TT+, AQs+, AKo, AJs:50, 99:50', 20: 'JJ+, AKs, AKo, AQs, TT:50', 35: 'QQ+, AKs, AKo, JJ:50', 60: 'QQ+, AKs, AKo' }[tier] };
-  if (tier === 10) return { jam: 'TT+, AQs+, AKo', continue: 'TT+, AQs+, AKo' };
-  if (tier === 20) return { jam: 'JJ+, AKs, AKo, AQs:50', continue: 'JJ+, AKs, AKo, AQs:50' };
-  if (tier === 35) return { jam: 'QQ+, AKs, AKo, JJ:50, A5s:25', continue: 'QQ+, AKs, AKo, JJ, TT:50, AQs:50, A5s:25' };
-  return { raise: 'QQ+, AKs, AKo:50, A5s:25', continue: 'QQ+, AKs, AKo, JJ-TT, 99:50, AQs, KQs:50, AJs:25, A5s:25' };
+  if (facingShove) return { call: { 10: 'TT+, AQs+, AKo, AJs:50, 99:50', 20: 'JJ+, AKs, AKo, AQs, TT:50', 35: 'QQ+, AKs, AKo, JJ:50', 60: 'QQ+, AKs, AKo' }[tier] };
+  if (tier === 10) return { jam: 'TT+, AQs+, AKo' };
+  if (tier === 20) return { jam: 'JJ+, AKs, AKo, AQs:50' };
+  if (tier === 35) return { jam: 'QQ+, AKs, AKo, JJ:50, A5s:25', call: 'JJ, TT:50, AQs:50' };
+  return { raise: 'QQ+, AKs, AKo:50, A5s:25', call: 'JJ-TT, 99:50, AQs, AKo, KQs:50, AJs:25' };
 }
 
 /* ---------------- Sizes and chart assembly ---------------- */
@@ -180,10 +184,26 @@ const SHOVE_NOTE = 'This version faces an all-in raise, so the only choices are 
 
 function plan(scenario: MultiwayScenario, group: Group, tier: Tier, others: number, facingShove: boolean): Plan {
   if (scenario === 'vs-limpers') return limpersPlan(group, tier, others);
-  if (scenario === 'vs-raise-limpers') return raiseOverLimpersPlan(seatOf(group), tier, others, facingShove);
-  // Calling an all-in depends on the price and the players behind, not on whether the others limped or called.
-  if (scenario === 'vs-open-callers') return facingShove ? raiseOverLimpersPlan(seatOf(group), tier, others, true) : openCallersPlan(seatOf(group), tier, others);
-  return cold3BetPlan(tier, facingShove);
+  if (scenario === 'vs-cold-3bet') return cold3BetPlan(tier, facingShove);
+  if (facingShove) return facingAllInPlan(seatOf(group), tier, others);
+  return scenario === 'vs-raise-limpers' ? raiseOverLimpersPlan(seatOf(group), tier, others) : openCallersPlan(seatOf(group), tier, others);
+}
+
+/** Call weights after the raises: each hand calls only with what the raise and all-in leave of 100%. */
+function callsAfter(call: string | undefined, ...raises: (string | undefined)[]): string {
+  if (!call) return '';
+  const read = (range: string | undefined) => {
+    if (!range) return new Map<string, number>();
+    const { weights, errors } = parseRange(range);
+    if (errors.length) throw new Error(errors.join(', '));
+    return weights;
+  };
+  const calls = read(call);
+  const taken = raises.map(read);
+  return ALL_CLASSES.flatMap((hand) => {
+    const weight = Math.min(calls.get(hand) ?? 0, 100 - taken.reduce((sum, range) => sum + (range.get(hand) ?? 0), 0));
+    return weight > 0 ? [`${hand}:${weight}`] : [];
+  }).join(', ');
 }
 
 function multiwayChart(game: 'cash' | 'tournament', tableSize: number, depth: number, tier: Tier, scenario: MultiwayScenario,
@@ -199,12 +219,12 @@ function multiwayChart(game: 'cash' | 'tournament', tableSize: number, depth: nu
     ...(counted ? { others } : {}),
   };
   if (scenario === 'vs-cold-3bet') spot.openTo = Math.round(size.open * UNITS_PER_BB);
-  const { continue: total, raise, jam } = plan(scenario, group, tier, others, facingShove);
+  const { call, raise, jam } = plan(scenario, group, tier, others, facingShove);
   const raiseSize = { 'vs-limpers': size.iso, 'vs-raise-limpers': (size.faced * 3.3 + 1), 'vs-open-callers': size.squeeze, 'vs-cold-3bet': size.fourBet }[scenario];
   // The big blind has paid the 1 BB ante in a tournament, so its all-in is that much smaller.
   const stack = game === 'tournament' && heroPosition === 'BB' ? depth - 1 : depth;
   const moves = [
-    { hands: total ? remainingCalls(total, ...[raise, jam].filter((r): r is string => !!r)) : '' },
+    { hands: callsAfter(call, raise, jam) },
     ...(raise ? [{ size: Math.min(Math.round(raiseSize * 2) / 2, stack), hands: raise }] : []),
     ...(jam ? [{ size: stack, hands: jam }] : []),
   ];
@@ -228,9 +248,7 @@ function chartsForTable(game: 'cash' | 'tournament', tableSize: number, depth: n
       for (const others of scenario === 'vs-cold-3bet' ? [0] : [1, MAX_OTHERS]) {
         if (index < seatsBefore(scenario, Math.max(1, others))) continue;
         out.push(multiwayChart(game, tableSize, depth, tier, scenario, heroPosition, others, false, now));
-        if (shoves && scenario !== 'vs-limpers') {
-          out.push(multiwayChart(game, tableSize, depth, tier, scenario, heroPosition, others, true, now));
-        }
+        if (shoves && scenario !== 'vs-limpers') out.push(multiwayChart(game, tableSize, depth, tier, scenario, heroPosition, others, true, now));
       }
     }
   }

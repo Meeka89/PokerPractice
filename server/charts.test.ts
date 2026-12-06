@@ -127,6 +127,31 @@ describe('charts and drills in the store', () => {
     } finally { store.close(); }
   });
 
+  it('corrects unedited multiway starter charts as a new revision and leaves edited ones alone', () => {
+    const file = tempFile();
+    let store = new Store(file);
+    const fixed = 'starter-mtt-7max-20-btn-vs-limpers-2';
+    const edited = 'starter-mtt-7max-20-co-vs-limpers-2';
+    // Recreate the first release: A8s folded behind two limpers.
+    const original = store.getChart(fixed, 1)!.chart;
+    const oldVersion = { ...original, frequencies: { ...original.frequencies, A8s: { fold: 100 } } };
+    store.db.prepare('UPDATE chart_revisions SET data = ? WHERE chart_id = ? AND revision = 1').run(JSON.stringify(oldVersion), fixed);
+    store.db.prepare('UPDATE charts SET data = ? WHERE id = ?').run(JSON.stringify(oldVersion), fixed);
+    const mine = store.getChart(edited, 1)!;
+    store.saveChart({ ...mine.chart, name: 'My CO limp chart' }, 'my edit', 1);
+    store.db.exec('DELETE FROM schema_migrations WHERE version = 22');
+    store.close();
+
+    store = new Store(file);
+    try {
+      expect(store.getChart(fixed)).toMatchObject({ revision: 2, note: 'Multiway study update', chart: { frequencies: { A8s: { call: 100 } } } });
+      expect(store.getChart(fixed, 1)?.chart.frequencies.A8s).toEqual({ fold: 100 });
+      expect(store.getChart(edited)).toMatchObject({ revision: 2, note: 'my edit', chart: { name: 'My CO limp chart' } });
+      // Charts that already match are not given a new revision.
+      expect(store.getChart('starter-mtt-7max-20-bb-vs-limpers-1')?.revision).toBe(1);
+    } finally { store.close(); }
+  });
+
   it('upgrades a milestone 1 database: hands kept, starter charts seeded once', () => {
     const file = tempFile();
     // A database exactly as milestone 1 left it (schema version 1) with one hand.
@@ -143,7 +168,7 @@ describe('charts and drills in the store', () => {
     old.close();
 
     let store = new Store(file);
-    expect(store.schemaVersion()).toBe(21);
+    expect(store.schemaVersion()).toBe(22);
     expect(store.getHand('old-hand')?.hand.actions).toHaveLength(4);
     const charts = store.listCharts();
     // 879 single-raiser and blind charts, 394 multiway lines and 18 six-handed copies of the blind limp lines.
@@ -181,7 +206,7 @@ describe('charts and drills in the store', () => {
 
     const upgraded = new Store(file);
     try {
-      expect(upgraded.schemaVersion()).toBe(21);
+      expect(upgraded.schemaVersion()).toBe(22);
       expect(upgraded.getChart(btn.chart.id)?.chart.frequencies.AA).toEqual({ 'raise:200': 50, 'raise:1000': 50 });
       expect(upgraded.getChart(btn.chart.id, btn.revision)).toEqual(btn);
       expect(upgraded.getAttempt('historical-fold')).toMatchObject({ chartRevision: 1,
@@ -228,7 +253,7 @@ describe('charts and drills in the store', () => {
     store.close();
 
     store = new Store(file);
-    expect(store.schemaVersion()).toBe(21);
+    expect(store.schemaVersion()).toBe(22);
     expect(store.getChart('starter-hu-tournament-20-vs-limp')).toBeNull();
     expect(store.getChart(custom.chart.id)).toEqual(custom);
     expect(store.getChart(seven.chart.id)).toBeNull();
