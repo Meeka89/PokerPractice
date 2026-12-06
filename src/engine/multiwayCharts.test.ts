@@ -111,4 +111,18 @@ describe('multiway study charts', () => {
     expect(d.spot).toMatchObject({ scenario: 'vs-limp', heroPosition: 'BB' });
     expect(matchChart(copies, d.spot!)?.chart.id).toMatch(/6max-20-bb-vs-sb-limp/);
   });
+
+  it('charts every tournament depth at both table sizes', () => {
+    for (const tableSize of [6, 7]) {
+      for (const depth of [5, 10, 15, 20, 25, 35, 50, 60, 100]) {
+        expect(charts.some(({ spot }) => spot.gameType === 'tournament' && spot.tableSize === tableSize && spot.depth === depth * 100 &&
+          spot.heroPosition === 'BTN' && spot.scenario === 'vs-limpers'), `${tableSize}-max ${depth} BB`).toBe(true);
+      }
+    }
+    // At 5 BB the big blind's stack after the ante only covers a 4.5 BB raise, so it calls or folds.
+    expect(byId('starter-mtt-7max-5-bb-vs-raise-limpers-2').options.map((o) => o.kind)).toEqual(['fold', 'call']);
+    // A 5 BB stack has no 3-bet short of all-in, so only the all-in version of the cold 4-bet line exists.
+    expect(charts.some(({ id }) => id === 'starter-mtt-7max-5-btn-vs-cold-3bet')).toBe(false);
+    expect(byId('starter-mtt-7max-5-btn-vs-cold-3bet-allin').options.map((o) => o.kind)).toEqual(['fold', 'call']);
+  });
 });
