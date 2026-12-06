@@ -331,6 +331,11 @@ function hasAllIn(chart: Chart): boolean {
   return facesShove(chart.spot) || chart.options.some((option) => isAllIn(option, chart.spot));
 }
 
+/** Whether the chart answers an all-in raise rather than a raise that leaves chips behind. */
+export function facesAllIn(spot: ChartSpot): boolean {
+  return facesShove(spot);
+}
+
 function facesShove(spot: ChartSpot): boolean {
   const faced = spot.threeBetTo ?? spot.openTo;
   // A multiway chart has no single raiser position, so its shove is the full effective stack.

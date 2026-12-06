@@ -300,6 +300,26 @@ const MIGRATIONS: Migration[] = [
     installStudyCharts(db, [...multiwayCharts(now), ...sixMaxBlindLimpCharts(sevenMax)], [],
       { insert: 'Multiway study starter', update: '' }, () => false);
   },
+  // 22: correct multiway ranges where a hand that raised part of the time lost its calls, as a new revision of each
+  // unedited starter chart. Edited and deleted charts, and every earlier revision, stay as they are.
+  (db) => {
+    const now = new Date().toISOString();
+    const rows = db.prepare(`SELECT c.id, c.revision, c.created_at, c.deleted_at, r.note, r.data FROM charts c
+      JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision WHERE r.note = 'Multiway study starter'`).all() as
+      { id: string; revision: number; created_at: string; deleted_at: string | null; note: string; data: string }[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const update = db.prepare('UPDATE charts SET updated_at=?, revision=?, data=? WHERE id=?');
+    const revision = db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)');
+    for (const chart of multiwayCharts(now)) {
+      const row = byId.get(chart.id);
+      if (!row || row.deleted_at || row.revision !== 1) continue;
+      const current = JSON.parse(row.data) as Chart;
+      if (isDeepStrictEqual(current.options, chart.options) && isDeepStrictEqual(current.frequencies, chart.frequencies)) continue;
+      const data = JSON.stringify({ ...chart, createdAt: row.created_at });
+      update.run(now, 2, data, chart.id);
+      revision.run(chart.id, 2, now, 'Multiway study update', data);
+    }
+  },
 ];
 
 interface StoredAttempt {
