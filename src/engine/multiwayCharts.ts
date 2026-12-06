@@ -9,10 +9,16 @@ import { preflopOrder } from './positions.ts';
 import { ALL_CLASSES, parseRange } from './range.ts';
 import { UNITS_PER_BB } from './types.ts';
 
+/** Range templates, written for 10, 20, 35 and 60 BB. */
 export const MULTIWAY_TIERS = [10, 20, 35, 60] as const;
 type Tier = typeof MULTIWAY_TIERS[number];
-/** Tiers that also chart facing an all-in raise. Deeper all-ins use the nearest of these. */
-const SHOVE_TIERS: readonly Tier[] = [10, 20, 35];
+/**
+ * Every tournament stack depth the library charts, and the template each uses: jam-or-fold at the shortest stacks,
+ * small raises with all-ins at 15–25 BB, and deep ranges from 50 BB.
+ */
+export const MULTIWAY_DEPTHS: Record<number, Tier> = { 5: 10, 10: 10, 15: 20, 20: 20, 25: 20, 35: 35, 50: 60, 60: 60, 100: 60 };
+/** Depths that also chart facing an all-in raise. Deeper all-ins use the nearest of these. */
+const SHOVE_DEPTH = 35;
 export const MULTIWAY_CASH_DEPTH = 100;
 
 type Group = 'EP' | 'CO' | 'BTN' | 'SB' | 'BB';
@@ -219,10 +225,18 @@ function multiwayChart(game: 'cash' | 'tournament', tableSize: number, depth: nu
     ...(counted ? { others } : {}),
   };
   if (scenario === 'vs-cold-3bet') spot.openTo = Math.round(size.open * UNITS_PER_BB);
-  const { call, raise, jam } = plan(scenario, group, tier, others, facingShove);
+  const chosen = plan(scenario, group, tier, others, facingShove);
+  const { raise } = chosen;
+  let { call, jam } = chosen;
   const raiseSize = { 'vs-limpers': size.iso, 'vs-raise-limpers': (size.faced * 3.3 + 1), 'vs-open-callers': size.squeeze, 'vs-cold-3bet': size.fourBet }[scenario];
   // The big blind has paid the 1 BB ante in a tournament, so its all-in is that much smaller.
   const stack = game === 'tournament' && heroPosition === 'BB' ? depth - 1 : depth;
+  // When the stack only covers the raise faced, moving all-in is a call; the all-in hands call instead.
+  const facedTo = ((spot.threeBetTo ?? spot.openTo) ?? 0) / UNITS_PER_BB;
+  if (jam && stack <= facedTo) {
+    call = [call, jam].filter(Boolean).join(', ');
+    jam = undefined;
+  }
   const moves = [
     { hands: callsAfter(call, raise, jam) },
     ...(raise ? [{ size: Math.min(Math.round(raiseSize * 2) / 2, stack), hands: raise }] : []),
@@ -242,12 +256,15 @@ function multiwayChart(game: 'cash' | 'tournament', tableSize: number, depth: nu
 function chartsForTable(game: 'cash' | 'tournament', tableSize: number, depth: number, tier: Tier, now: string): Chart[] {
   const order = preflopOrder(tableSize);
   const out: Chart[] = [];
-  const shoves = game === 'tournament' && SHOVE_TIERS.includes(tier);
+  const shoves = game === 'tournament' && depth <= SHOVE_DEPTH;
   for (const [index, heroPosition] of order.entries()) {
     for (const scenario of ['vs-limpers', 'vs-raise-limpers', 'vs-open-callers', 'vs-cold-3bet'] as const) {
       for (const others of scenario === 'vs-cold-3bet' ? [0] : [1, MAX_OTHERS]) {
         if (index < seatsBefore(scenario, Math.max(1, others))) continue;
-        out.push(multiwayChart(game, tableSize, depth, tier, scenario, heroPosition, others, false, now));
+        // At the shortest stacks a raise that leaves chips behind can be bigger than the stack; only the all-in exists.
+        const largest = Math.max(...[sizes(game, tier, groupOf(heroPosition), others)].map((size) =>
+          scenario === 'vs-cold-3bet' ? size.threeBet : scenario === 'vs-raise-limpers' ? size.faced : scenario === 'vs-open-callers' ? size.open : 0));
+        if (largest < depth) out.push(multiwayChart(game, tableSize, depth, tier, scenario, heroPosition, others, false, now));
         if (shoves && scenario !== 'vs-limpers') out.push(multiwayChart(game, tableSize, depth, tier, scenario, heroPosition, others, true, now));
       }
     }
@@ -255,10 +272,11 @@ function chartsForTable(game: 'cash' | 'tournament', tableSize: number, depth: n
   return out;
 }
 
-/** Tournament charts at 6- and 7-handed tables for each tier, and 100 BB six-max cash charts. */
+/** Tournament charts at 6- and 7-handed tables for every charted depth, and 100 BB six-max cash charts. */
 export function multiwayCharts(now: string): Chart[] {
   return [
-    ...[7, 6].flatMap((tableSize) => MULTIWAY_TIERS.flatMap((tier) => chartsForTable('tournament', tableSize, tier, tier, now))),
+    ...[7, 6].flatMap((tableSize) => Object.entries(MULTIWAY_DEPTHS).flatMap(([depth, tier]) =>
+      chartsForTable('tournament', tableSize, Number(depth), tier, now))),
     ...chartsForTable('cash', 6, MULTIWAY_CASH_DEPTH, 60, now),
   ];
 }

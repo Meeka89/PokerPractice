@@ -320,6 +320,11 @@ const MIGRATIONS: Migration[] = [
       revision.run(chart.id, 2, now, 'Multiway study update', data);
     }
   },
+  // 23: chart the multiway lines at every tournament depth (5, 15, 25, 50 and 100 BB join 10, 20, 35 and 60).
+  // Existing spots, edited or deleted, are left alone.
+  (db) => {
+    installStudyCharts(db, multiwayCharts(new Date().toISOString()), [], { insert: 'Multiway study starter', update: '' }, () => false);
+  },
 ];
 
 interface StoredAttempt {

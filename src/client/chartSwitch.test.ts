@@ -61,7 +61,7 @@ describe('switching charts from an open chart', () => {
     const options = tableOptions(groups, { game: 'tournament', tableSize: 7, depth: 2000 });
     expect(options.games).toEqual(['cash', 'tournament']);
     expect(options.tableSizes).toEqual([6, 7]);
-    expect(options.depths.map((d) => d / 100)).toEqual([5, 10, 15, 20, 25, 35, 60]);
+    expect(options.depths.map((d) => d / 100)).toEqual([5, 10, 15, 20, 25, 35, 50, 60, 100]);
     // A stack between charted depths takes the nearest (the shallower on a tie); switching game keeps the nearest table size.
     expect(groupFor(groups, { game: 'tournament', tableSize: 7, depth: 3200 })?.key).toBe('tournament|7|3500');
     expect(groupFor(groups, { game: 'tournament', tableSize: 7, depth: 3000 })?.key).toBe('tournament|7|2500');
