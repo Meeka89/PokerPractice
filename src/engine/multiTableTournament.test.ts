@@ -4,7 +4,7 @@ import { defaultProfiles } from './opponents.ts';
 import { bbSeat } from './positions.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
-import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, fieldMix, HYPER_DEFAULTS, MAX_FIELD, MTT_DEFAULTS, newTournament, playOutTournament, presetLevels,
+import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, fieldMix, HYPER_DEFAULTS, MAX_FIELD, MAX_LATE_ENTRIES, MTT_DEFAULTS, newTournament, playOutTournament, presetLevels,
   simulateRegistrationRounds, STRUCTURE_PRESETS, tournamentConfigProblem, tournamentView, type StructurePreset, type Tournament, type TournamentProfiles } from './tournament.ts';
 import { standardPayouts } from './tournamentRegistration.ts';
 import { physicalSeatNumbers, prepareTournamentTables, seatTournamentField, tableDeal } from './tournamentTables.ts';
@@ -427,10 +427,18 @@ describe('structure presets, field sizes and late-entry ranges', () => {
     payouts: Array.from({ length: players }, (_, i) => standardPayouts(players, players * 200)[i] ?? 0), levels: presetLevels(preset),
   });
 
-  it('accepts any field from 2 to 100 players and seats more than 7 at several tables', () => {
+  it('accepts any field from 2 to 1,000 players and seats more than 7 at several tables', () => {
     expect(tournamentConfigProblem(config(2))).toBeNull();
     expect(tournamentConfigProblem(config(MAX_FIELD))).toBeNull();
-    expect(tournamentConfigProblem(config(MAX_FIELD + 1))).toMatch(/2 to 100 players/);
+    expect(tournamentConfigProblem(config(MAX_FIELD + 1))).toMatch(/2 to 1000 players/);
+    expect(tournamentConfigProblem({ ...config(100), registration: { entry: 'regular', lateEntries: 0, lateEntriesMax: MAX_LATE_ENTRIES,
+      lateLevels: 4, lateStack: 5000, fee: 20, structure: 'standard' } })).toBeNull();
+    expect(tournamentConfigProblem({ ...config(100), registration: { entry: 'regular', lateEntries: 0, lateEntriesMax: MAX_LATE_ENTRIES + 1,
+      lateLevels: 4, lateStack: 5000, fee: 20, structure: 'standard' } })).toMatch(/late-entry range from 0 to 500/);
+    const full = newTournament('full', 1, config(MAX_FIELD), profiles);
+    expect(full.field!.tables).toHaveLength(Math.ceil(MAX_FIELD / 7));
+    finishHand(full, dealTournamentHand(full, profiles, [], 0));
+    expect(full.players.reduce((sum, player) => sum + player.stack, 0)).toBe(MAX_FIELD * 5000);
     expect(newTournament('small', 1, config(6), profiles).field).toBeUndefined(); // one table without registration
     const big = newTournament('big', 1, config(60), profiles);
     expect(big.field!.tables).toHaveLength(9);
