@@ -322,13 +322,28 @@ export interface ChartMatch {
   depthDifference: Units | null;
 }
 
-/** Short-handed tournaments use the six-max positions that remain near the button. */
-export function referenceTableSizes(gameType: ChartSpot['gameType'], tableSize: number): number[] {
-  return gameType === 'tournament' && tableSize >= 3 && tableSize <= 5 ? [tableSize, 6] : [tableSize];
+/**
+ * The table size a hand's position names come from. With an empty button or small blind seat the remaining players
+ * keep the full table's names (a dead button at six players leaves UTG, LJ, HJ, CO, SB and BB).
+ */
+export function namedTableSize(tableSize: number, vacant?: { deadButton: boolean; deadSmallBlind: boolean }): number {
+  return tableSize + Number(!!vacant?.deadButton) + Number(!!vacant?.deadSmallBlind);
+}
+
+/** Short-handed cash and tournament tables (3–5 players) also use the six-max positions that remain near the button. */
+export function referenceTableSizes(_gameType: ChartSpot['gameType'], tableSize: number,
+  vacant?: { deadButton: boolean; deadSmallBlind: boolean }): number[] {
+  const size = namedTableSize(tableSize, vacant);
+  return size >= 3 && size <= 5 ? [size, 6] : [size];
 }
 
 function hasAllIn(chart: Chart): boolean {
   return facesShove(chart.spot) || chart.options.some((option) => isAllIn(option, chart.spot));
+}
+
+/** Whether the chart answers an all-in raise rather than a raise that leaves chips behind. */
+export function facesAllIn(spot: ChartSpot): boolean {
+  return facesShove(spot);
 }
 
 function facesShove(spot: ChartSpot): boolean {

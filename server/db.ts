@@ -300,6 +300,31 @@ const MIGRATIONS: Migration[] = [
     installStudyCharts(db, [...multiwayCharts(now), ...sixMaxBlindLimpCharts(sevenMax)], [],
       { insert: 'Multiway study starter', update: '' }, () => false);
   },
+  // 22: correct multiway ranges where a hand that raised part of the time lost its calls, as a new revision of each
+  // unedited starter chart. Edited and deleted charts, and every earlier revision, stay as they are.
+  (db) => {
+    const now = new Date().toISOString();
+    const rows = db.prepare(`SELECT c.id, c.revision, c.created_at, c.deleted_at, r.note, r.data FROM charts c
+      JOIN chart_revisions r ON r.chart_id = c.id AND r.revision = c.revision WHERE r.note = 'Multiway study starter'`).all() as
+      { id: string; revision: number; created_at: string; deleted_at: string | null; note: string; data: string }[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const update = db.prepare('UPDATE charts SET updated_at=?, revision=?, data=? WHERE id=?');
+    const revision = db.prepare('INSERT INTO chart_revisions (chart_id, revision, saved_at, note, data) VALUES (?,?,?,?,?)');
+    for (const chart of multiwayCharts(now)) {
+      const row = byId.get(chart.id);
+      if (!row || row.deleted_at || row.revision !== 1) continue;
+      const current = JSON.parse(row.data) as Chart;
+      if (isDeepStrictEqual(current.options, chart.options) && isDeepStrictEqual(current.frequencies, chart.frequencies)) continue;
+      const data = JSON.stringify({ ...chart, createdAt: row.created_at });
+      update.run(now, 2, data, chart.id);
+      revision.run(chart.id, 2, now, 'Multiway study update', data);
+    }
+  },
+  // 23: chart the multiway lines at every tournament depth (5, 15, 25, 50 and 100 BB join 10, 20, 35 and 60).
+  // Existing spots, edited or deleted, are left alone.
+  (db) => {
+    installStudyCharts(db, multiwayCharts(new Date().toISOString()), [], { insert: 'Multiway study starter', update: '' }, () => false);
+  },
 ];
 
 interface StoredAttempt {
@@ -477,8 +502,10 @@ export class Store {
       if (!chart) throw new Error('A saved chart revision could not be loaded.');
       return chart;
     });
-    const fallbacks = referenceTableSizes('tournament', current.sim.hand.settings.tableSize).slice(1)
-      .filter((size) => !references.some(({ chart }) => chart.spot.tableSize === size));
+    const { tableSize } = current.sim.hand.settings;
+    // Short-handed and vacant-seat hands also need the charts named for the full table.
+    const fallbacks = referenceTableSizes('tournament', tableSize, current.sim.hand.vacantPositions)
+      .filter((size) => size !== tableSize && !references.some(({ chart }) => chart.spot.tableSize === size));
     if (!fallbacks.length) return references;
     // An in-progress hand created before short-handed coverage needs its reference pinned once.
     const added = this.listCharts().filter(({ chart }) =>

@@ -555,7 +555,7 @@ function tournamentSimulation(tournament: Tournament, profiles: TournamentProfil
     return { seat: i + 1, name: `Player ${player.seat}`, stack: player.stack, type: player.type };
   });
   const seatTypes = Object.fromEntries(seats.map((seat) => [seat.seat, seat.type]));
-  const sizes = referenceTableSizes('tournament', lineup.length);
+  const sizes = referenceTableSizes('tournament', lineup.length, vacantPositions);
   const preflopCharts = charts.filter(({ chart }) => chart.spot.gameType === 'tournament' && sizes.includes(chart.spot.tableSize));
   return createSimulation({
     id: `${tournament.id}-${number}${lineup[heroSeat - 1] === HERO ? '' : `-table-${tableNumber}`}`,
@@ -672,8 +672,8 @@ export function dealTournamentHand(tournament: Tournament, profiles: TournamentP
     applyRound(tournament, results, results.length, level);
     return null;
   }
-  const sizes = new Set((field?.tables.map((table) => table.seats.filter((seat) => seat !== null).length - (table.waiting?.length ?? 0)) ?? [lineup.length])
-    .flatMap((size) => referenceTableSizes('tournament', size)));
+  const sizes = new Set([...(field?.tables.map((table) => table.seats.filter((seat) => seat !== null).length - (table.waiting?.length ?? 0)) ?? [lineup.length])
+    .flatMap((size) => referenceTableSizes('tournament', size)), ...referenceTableSizes('tournament', lineup.length, deal?.vacantPositions)]);
   const references = charts.filter(({ chart }) => chart.spot.gameType === 'tournament' && sizes.has(chart.spot.tableSize));
   const sim = tournamentSimulation(tournament, profiles, references, lineup, buttonSeat, heroSeat, level, number, roundSeed, tableNumber, deal?.vacantPositions);
   const status = advance(sim, profiles);

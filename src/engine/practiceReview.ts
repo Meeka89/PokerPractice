@@ -1,5 +1,5 @@
 import { boardCardsForStreet, isCard } from './cards.ts';
-import { actionForChartOption, classFrequencies, gradeAction, isAllIn, matchChart, rangeOptionForAction, uncoveredReason, type ChartRevision } from './charts.ts';
+import { actionForChartOption, classFrequencies, gradeAction, isAllIn, matchChart, namedTableSize, rangeOptionForAction, uncoveredReason, type ChartRevision } from './charts.ts';
 import { preflopContext } from './decisions.ts';
 import { formatBB } from './money.ts';
 import { preflopIcmFacts, reviewPostflop, type DecisionReferences } from './postflopReview.ts';
@@ -61,8 +61,11 @@ export function reviewPracticeDecision(
   const chartSize = action.to === undefined ? null : action.to * UNITS_PER_BB / bb;
   const grade = gradeAction(revision.chart, handClass, { kind: action.type, to: option?.to ?? chartSize }, option?.key ?? null);
   const notes = [grade.explanation, revision.chart.provenance.note];
-  if (revision.chart.spot.tableSize !== hand.settings.tableSize) {
-    notes.push(`${hand.settings.tableSize}-player tournament uses the ${revision.chart.spot.tableSize}-max reference for ${revision.chart.spot.heroPosition}${revision.chart.spot.villainPosition ? ` vs ${revision.chart.spot.villainPosition}` : ''}.`);
+  const named = namedTableSize(hand.settings.tableSize, hand.vacantPositions);
+  const game = hand.settings.game.type === 'cash' ? 'cash game' : 'tournament';
+  if (hand.vacantPositions?.deadButton || hand.vacantPositions?.deadSmallBlind) notes.push(vacancyNote(hand.vacantPositions, named));
+  if (revision.chart.spot.tableSize !== named) {
+    notes.push(`${named}-player ${game} uses the ${revision.chart.spot.tableSize}-max reference for ${revision.chart.spot.heroPosition}${revision.chart.spot.villainPosition ? ` vs ${revision.chart.spot.villainPosition}` : ''}.`);
   }
   if (match.depthDifference) {
     notes.push(`Chart depth ${formatBB(revision.chart.spot.depth)}. Effective depth at the decision ${formatBB(revision.chart.spot.depth + match.depthDifference)}.`);
@@ -84,6 +87,16 @@ export function reviewPracticeDecision(
     reference: `${revision.chart.name} · chart revision ${revision.revision}`,
     explanation: notes.filter(Boolean).join(' '),
   };
+}
+
+/** What an empty button or small blind seat changes compared with the chart, which assumes both are filled. */
+function vacancyNote(vacant: NonNullable<HandRecord['vacantPositions']>, named: number): string {
+  const seats = vacant.deadButton && vacant.deadSmallBlind ? 'button and small blind seats are' : vacant.deadButton ? 'button seat is' : 'small blind seat is';
+  const effects = [
+    vacant.deadButton ? 'one fewer player acts after the cutoff' : '',
+    vacant.deadSmallBlind ? 'no 0.5 BB small blind is in the pot and only the big blind acts behind the button' : '',
+  ].filter(Boolean).join(', and ');
+  return `The ${seats} empty this hand, so the ${named}-handed position names apply but ${effects}. The chart assumes both blinds and the button are filled; treat it as a close guide.`;
 }
 
 export function practiceDeparture(review: PracticeDecisionReview): ChartDeparture | null {

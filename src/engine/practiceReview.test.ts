@@ -4,6 +4,10 @@ import { defaultProfiles } from './opponents.ts';
 import { practiceDeparture, reviewPracticeDecision, reviewsForReplay } from './practiceReview.ts';
 import { replayHand } from './replay.ts';
 import { starterCharts } from './starterCharts.ts';
+import { lowStakesCharts } from './lowStakesCharts.ts';
+import { sevenMaxTournamentCharts } from './sevenMaxTournamentCharts.ts';
+import { tournamentStackCharts } from './tournamentStackCharts.ts';
+import type { HandRecord } from './types.ts';
 
 const now = '2026-11-28T00:00:00Z';
 const benchmark = { profile: defaultProfiles(now)[0], revision: 3, savedAt: now, note: '' };
@@ -139,5 +143,36 @@ describe('practice decision feedback', () => {
     expect(reviewsForReplay(hand, { charts: [] }, [reference])[0]).toMatchObject({
       frequency: 50, reference: pinned.reference,
     });
+  });
+});
+
+describe('short-handed and vacant-seat preflop references', () => {
+  const at = '2026-12-06T00:00:00.000Z';
+  const library = [...lowStakesCharts(at), ...tournamentStackCharts(at), ...sevenMaxTournamentCharts(at)]
+    .map((entry) => ({ chart: entry, revision: 1, savedAt: at, note: '' }));
+  const seatNamed = (hand: HandRecord, name: string) => Number(Object.entries(replayHand(hand).positions).find(([, n]) => n === name)![0]);
+
+  it('grades a four-handed cash hand against the six-max cash chart', () => {
+    const hand: HandRecord = { ...newHand({ ...BUILT_IN_PRESETS[0].settings, tableSize: 4 }, 'cash4', at) };
+    const hero = seatNamed(hand, 'CO');
+    Object.assign(hand, { heroSeat: hero, holeCards: { [hero]: ['As', 'Kd'] } });
+    const review = reviewPracticeDecision(hand, replayHand(hand), { seat: hero, type: 'raise', to: 250 }, { charts: library })!;
+    expect(review).toMatchObject({ kind: 'chart', reference: expect.stringContaining('CO open') });
+    expect(review.explanation).toContain('4-player cash game uses the 6-max reference for CO');
+  });
+
+  it('keeps the seven-handed names when the button seat is empty and says what differs', () => {
+    // Six players at a seven-seat table with the button seat empty: UTG, LJ, HJ, CO, SB and BB.
+    const settings = BUILT_IN_PRESETS.find((p) => p.settings.game.type === 'tournament')!.settings;
+    const hand: HandRecord = { ...newHand({ ...settings, tableSize: 6, defaultStack: 2000 }, 'dead', at), vacantPositions: { deadButton: true, deadSmallBlind: false } };
+    hand.seats.forEach((seat) => { seat.stack = 2000; });
+    expect(Object.values(replayHand(hand).positions).sort()).toEqual(['BB', 'CO', 'HJ', 'LJ', 'SB', 'UTG']);
+    const hero = seatNamed(hand, 'CO');
+    Object.assign(hand, { heroSeat: hero, holeCards: { [hero]: ['As', 'Kd'] },
+      actions: ['UTG', 'LJ', 'HJ'].map((name) => ({ seat: seatNamed(hand, name), type: 'fold' as const })) });
+    const review = reviewPracticeDecision(hand, replayHand(hand), { seat: hero, type: 'raise', to: 200 }, { charts: library })!;
+    expect(review).toMatchObject({ kind: 'chart', reference: expect.stringContaining('7-max 20 BB · CO') });
+    expect(review.explanation).toContain('button seat is empty this hand');
+    expect(review.explanation).not.toContain('uses the 7-max reference');
   });
 });

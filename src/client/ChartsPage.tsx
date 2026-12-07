@@ -23,6 +23,8 @@ export { ProvenanceBadge };
 
 export { chartGroupKey, groupCharts, groupLabel, type ChartGroup } from './chartGroups.ts';
 import { groupCharts, groupLabel, type ChartGroup } from './chartGroups.ts';
+import { tableChoiceOf } from './chartSwitch.ts';
+import { TablePicker } from './TablePicker.tsx';
 
 const LOOKUP_DEFAULT = { gameType: 'cash' as ChartSpot['gameType'], tableSize: 6, heroPosition: 'BTN', scenario: 'vs-open' as Scenario,
   villainPosition: 'CO', depth: '100', openTo: '2.5', threeBetTo: '', others: '1' };
@@ -256,11 +258,12 @@ function Coverage({ active, groups, onChange }: { active: ChartGroup; groups: Ch
   };
   return (
     <section className="panel">
-      <div className="row">
+      <div className="row wrap">
         <h2>Coverage</h2>
-        <select aria-label="Coverage table" value={active.key} onChange={(e) => onChange(e.target.value)}>
-          {groups.map((group) => <option key={group.key} value={group.key}>{groupLabel(group)}</option>)}
-        </select>
+        <div className="chart-switcher" role="group" aria-label="Coverage table">
+          <TablePicker groups={groups} value={tableChoiceOf(active.key)}
+            onChange={({ game, tableSize, depth }) => onChange(`${game}|${tableSize}|${depth}`)} />
+        </div>
       </div>
       <p className="muted small">Rows are the hero. The column names the opponent. Links show the size faced. For a 3-bet, the arrow connects the open size to the 3-bet size.</p>
       <div className="coverage-wrap">

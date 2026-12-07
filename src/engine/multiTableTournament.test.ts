@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { seededRandom } from './drill.ts';
 import { defaultProfiles } from './opponents.ts';
 import { bbSeat } from './positions.ts';
+import { lowStakesCharts } from './lowStakesCharts.ts';
 import { reviewPracticeDecision } from './practiceReview.ts';
+import { sevenMaxTournamentCharts } from './sevenMaxTournamentCharts.ts';
+import { tournamentStackCharts } from './tournamentStackCharts.ts';
 import { replayHand } from './replay.ts';
 import { actInTournament, dealTournamentHand, eliminationTiers, enterTournamentLate, fieldMix, HYPER_DEFAULTS, MAX_FIELD, MTT_DEFAULTS, newTournament, playOutTournament, presetLevels,
   simulateRegistrationRounds, STRUCTURE_PRESETS, tournamentConfigProblem, tournamentView, type StructurePreset, type Tournament, type TournamentProfiles } from './tournament.ts';
@@ -151,8 +154,13 @@ it('moves the hero into a lone big blind, preserves both gaps during play, and s
   expect(flop.final?.phase).toBe('flop');
   expect(flop.next?.seat).toBe(heroSeat);
   const decision = { seat: heroSeat, type: replay.next!.canCheck ? 'check' as const : 'call' as const };
-  expect(reviewPracticeDecision(hand, replay, decision, { charts: [], profiles })).toMatchObject({ kind: 'uncovered',
-    frequency: null, explanation: expect.stringContaining('No small blind was posted') });
+  expect(reviewPracticeDecision(hand, replay, decision, { charts: [], profiles })).toMatchObject({ kind: 'uncovered', frequency: null });
+  // With the library, the empty button and small blind keep the full table's names and the review says what differs.
+  const at = '2026-12-06T00:00:00.000Z';
+  const library = [...lowStakesCharts(at), ...tournamentStackCharts(at), ...sevenMaxTournamentCharts(at)].map((chart) => ({ chart, revision: 1, savedAt: at, note: '' }));
+  const graded = reviewPracticeDecision(hand, replay, decision, { charts: library, profiles })!;
+  expect(graded.kind).toBe('chart');
+  expect(graded.explanation).toContain('button and small blind seats are empty this hand');
   const done = finishHand(saved, null);
   expect(done.vacantPositions).toEqual(hand.vacantPositions);
   expect(saved.history[0].moves).toEqual(before.table!.moves);
