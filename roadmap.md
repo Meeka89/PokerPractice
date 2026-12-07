@@ -292,6 +292,8 @@ Add a slower, deep-stack single-table preset. Show a chip leaderboard, the avera
 
 **Biggest losses.** The tournament reviewer lists losing replays by net chips lost and shows the BB loss at each hand’s blind level. Chrome opened the biggest loss after reload, showed its supported 50/50 decision and losing runout, and copied the full losing batch.
 
+**Tournament stats over time.** Play → Tournament stats graphs ROI (per period and running), buy-ins and prizes, preflop chart agreement, postflop call-or-fold agreement with the recorded estimate, and placement (share of the field beaten, with cash rate), grouped by local day, week or month and filterable by buy-in. ROI, profit and placement use finished events; buy-ins and decision rates include events still running. Postflop agreement uses payout EV where the review recorded it, otherwise chip EV, and only closing heads-up calls and folds carry an estimate, so its samples are small. Engine tests cover the payout-over-chip priority, hero-only counting, tie placement, and local day, week and month grouping.
+
 ## Milestone 8 — Multi-table tournament practice ✅ Complete (verified 2026-12-02)
 
 Start with a small freezeout field on multiple seven-seat tables. Simulate regular entries before the deal and late entries through a configurable blind level. Add each accepted entry's prize contribution to the displayed pool, with any fee tracked separately. Close registration at the end of that level, reject further entries, and lock the field size, prize pool and payout schedule. Let the hero register once during either window. Keep the admission schedule and cutoff reproducible across reloads.

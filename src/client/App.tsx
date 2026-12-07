@@ -15,6 +15,7 @@ import { OpponentsPage } from './OpponentsPage.tsx';
 
 const IcmPracticePage = lazy(() => import('./IcmPracticePage.tsx'));
 const TournamentPage = lazy(() => import('./TournamentPage.tsx'));
+const TournamentStatsPage = lazy(() => import('./TournamentStatsPage.tsx'));
 
 export function navigate(path: string, replace = false) {
   const url = `#${path}`;
@@ -47,6 +48,7 @@ const SECTIONS: Section[] = [
   { label: 'Play', tabs: [
     { label: 'Cash table', href: '#/play', match: (r) => r[0] === 'play' && !r[1] },
     { label: 'Tournaments', href: '#/play/tournaments', match: (r) => r[0] === 'play' && r[1] === 'tournaments' },
+    { label: 'Tournament stats', href: '#/play/stats', match: (r) => r[0] === 'play' && r[1] === 'stats' },
     { label: 'ICM practice', href: '#/play/icm', match: (r) => r[0] === 'play' && r[1] === 'icm' },
     { label: 'Results', href: '#/practice-results', match: (r) => r[0] === 'practice-results' },
   ] },
@@ -99,6 +101,7 @@ export function App() {
   else if (route[0] === 'trends') page = <TrendsPage />;
   else if (route[0] === 'practice-results') page = <PracticeResultsPage />;
   else if (route[0] === 'play' && route[1] === 'icm') page = <Suspense fallback={<p>Loading payout practice…</p>}><IcmPracticePage /></Suspense>;
+  else if (route[0] === 'play' && route[1] === 'stats') page = <Suspense fallback={<p>Loading tournament stats…</p>}><TournamentStatsPage /></Suspense>;
   else if (route[0] === 'play' && route[1] === 'tournaments') page = <Suspense fallback={<p>Loading tournaments…</p>}>
     <TournamentPage key={route[2] ?? 'lobby'} id={route[2]} />
   </Suspense>;

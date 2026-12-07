@@ -8,6 +8,7 @@ import type { OpponentProfile, ProfileRevision } from '../engine/opponents.ts';
 import type { IcmAttempt, IcmChoice, IcmPracticeInput } from '../engine/icmPractice.ts';
 import type { TournamentConfig, TournamentSummary, TournamentView } from '../engine/tournament.ts';
 import type { TournamentBankrollSettings } from '../engine/tournamentBankroll.ts';
+import type { EventStats } from '../engine/tournamentStats.ts';
 import type { TournamentHandSelection, TournamentReview } from '../engine/tournamentReview.ts';
 
 export interface HandSummary {
@@ -52,6 +53,7 @@ export const api = {
   deleteHand: (id: string) => request<{ ok: true }>('DELETE', `/api/hands/${encodeURIComponent(id)}`),
   listTournaments: () => request<TournamentSummary[]>('GET', '/api/tournaments'),
   getTournamentBankroll: () => request<TournamentBankrollSettings>('GET', '/api/tournament-bankroll'),
+  tournamentStats: () => request<EventStats[]>('GET', '/api/tournament-stats'),
   saveTournamentBankroll: (settings: TournamentBankrollSettings) => request<TournamentBankrollSettings>('PUT', '/api/tournament-bankroll', settings),
   getTournament: (id: string) => request<TournamentView>('GET', `/api/tournaments/${encodeURIComponent(id)}`),
   getTournamentReview: (id: string) => request<TournamentReview>('GET', `/api/tournaments/${encodeURIComponent(id)}/review`),
