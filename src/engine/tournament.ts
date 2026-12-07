@@ -67,8 +67,9 @@ export const MTT_DEFAULTS: TournamentConfig = {
 };
 
 /** Largest opening field and late-entry count the setup accepts. Each round plays one hand at every table. */
-export const MAX_FIELD = 100;
-export const MAX_LATE_ENTRIES = 100;
+/** Starting players. Each hand also plays one hand at every other table, so a full field takes about half a second per hand. */
+export const MAX_FIELD = 1000;
+export const MAX_LATE_ENTRIES = 500;
 
 /** Big blinds for every structure preset. Small blinds are half, and each level has a big-blind ante. */
 const BLIND_LADDER = [100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000,
