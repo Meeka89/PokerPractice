@@ -270,7 +270,9 @@ Use the same engine as regular play for betting, all-ins, side pots, ties and aw
 
 **Random tournaments.** The Random stacks option redistributes the chosen starting chip total among the selected players and picks the opening button. It carries through the selected blind levels, payouts, and opponent setting. Each event keeps its original randomly dealt stacks with its saved state.
 
-**Short-handed preflop charts.** Three- to five-player tournament hands can use the six-max references for the seats nearest the button. Three-handed starts with BTN, four-handed with CO, and five-handed with HJ. Actual positions, stack depths, legal actions, and the chart revision travel with the review.
+**Short-handed preflop charts.** Three- to five-player cash and tournament hands can use the six-max references for the seats nearest the button. Three-handed starts with BTN, four-handed with CO, and five-handed with HJ. Actual positions, stack depths, legal actions, and the chart revision travel with the review.
+
+**Empty button and small blind seats.** When a bustout leaves the button or small blind seat empty, the remaining players keep the full table's position names, so decisions match the charts for that table size; simulated opponents use them too. The review explains what the empty seat changes: one fewer player after the cutoff, or no small blind in the pot. On a copy of the working data, 52 of 57 such decisions now have a chart, short-handed cash practice gained five, and coverage of all saved preflop decisions rose from 93.7% to 95.6%. Tests grade a four-handed cash raise against the six-max CO chart and a dead-button cutoff open against the 7-max chart.
 
 Chrome verified a four-handed cutoff open at 24 BB and the button's 50/50 response against the six-max 25 BB charts. The references appeared in replay after reload. An older in-progress tournament loaded the six-max references for the next decision.
 

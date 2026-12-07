@@ -215,7 +215,7 @@ export function createSimulation(config: SimConfig): Simulation {
     firstHeroAction: null,
   };
   hand.seats.forEach((s) => { if (s.seat !== config.heroSeat) s.type = config.types[String(s.seat)]; });
-  const sizes = referenceTableSizes(hand.settings.game.type, hand.settings.tableSize);
+  const sizes = referenceTableSizes(hand.settings.game.type, hand.settings.tableSize, hand.vacantPositions);
   return { hand, fullBoard, notes, preflopCharts: config.preflopCharts?.filter(({ chart }) => sizes.includes(chart.spot.tableSize)) };
 }
 

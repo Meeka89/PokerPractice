@@ -21,7 +21,8 @@ it.each([[3, 'BTN'], [4, 'CO'], [5, 'HJ']])('uses the six-max %s-player opening 
   expect(matchChart(ranges, { ...opening.spot, tableSize, depth: 2400 })).toMatchObject({
     chart: opening, depthDifference: -100,
   });
-  expect(matchChart([btnVsCo], { ...btnVsCo.spot, tableSize })).toBeNull();
+  // Short-handed cash tables use the six-max cash references the same way.
+  expect(matchChart([btnVsCo], { ...btnVsCo.spot, tableSize })?.chart).toBe(btnVsCo);
 });
 
 describe('hand classes and range notation', () => {

@@ -502,8 +502,10 @@ export class Store {
       if (!chart) throw new Error('A saved chart revision could not be loaded.');
       return chart;
     });
-    const fallbacks = referenceTableSizes('tournament', current.sim.hand.settings.tableSize).slice(1)
-      .filter((size) => !references.some(({ chart }) => chart.spot.tableSize === size));
+    const { tableSize } = current.sim.hand.settings;
+    // Short-handed and vacant-seat hands also need the charts named for the full table.
+    const fallbacks = referenceTableSizes('tournament', tableSize, current.sim.hand.vacantPositions)
+      .filter((size) => size !== tableSize && !references.some(({ chart }) => chart.spot.tableSize === size));
     if (!fallbacks.length) return references;
     // An in-progress hand created before short-handed coverage needs its reference pinned once.
     const added = this.listCharts().filter(({ chart }) =>

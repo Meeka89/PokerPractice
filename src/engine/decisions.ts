@@ -3,7 +3,7 @@
  * evidence. Each decision is classified into a chart spot or marked
  * uncovered with the reason.
  */
-import type { ChosenAction, Scenario, SpotQuery } from './charts.ts';
+import { namedTableSize, type ChosenAction, type Scenario, type SpotQuery } from './charts.ts';
 import { isCard } from './cards.ts';
 import { cardsToClass, type HandClass } from './range.ts';
 import { replayHand, type Replay, type TableState } from './replay.ts';
@@ -106,9 +106,9 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   const chartDepth = depth === null ? null : normalized(depth);
   const chartBlinds = { ...blinds, bb: UNITS_PER_BB, sb: normalized(blinds.sb), ante: normalized(blinds.ante) };
   const forcedAllIn = live.some((player) => player.allIn && !prior.some((action) => action.seat === player.seat));
-  const deadPosition = hand.vacantPositions?.deadSmallBlind ? 'No small blind was posted' : hand.vacantPositions?.deadButton ? 'The dealer button is vacant' : null;
-  const spot: SpotQuery | null = c.scenario && !forcedAllIn && !deadPosition
-    ? { gameType: hand.settings.game.type, tableSize: hand.settings.tableSize, heroPosition, scenario: c.scenario, villainPosition,
+  // An empty button or small blind seat keeps the full table's position names, so the charts for that size apply.
+  const spot: SpotQuery | null = c.scenario && !forcedAllIn
+    ? { gameType: hand.settings.game.type, tableSize: namedTableSize(hand.settings.tableSize, hand.vacantPositions), heroPosition, scenario: c.scenario, villainPosition,
       depth: chartDepth, openTo: chartOpen, threeBetTo: chartThreeBet,
       blinds: chartBlinds, ...(c.others ? { others: c.others } : {}) }
     : null;
@@ -125,8 +125,7 @@ export function preflopContext(hand: HandRecord, positions: Replay['positions'],
   if (spot && c.villainSeat !== null && (chartOpen !== null || chartThreeBet !== null)) {
     spot.allInFaced = live.find((player) => player.seat === c.villainSeat)?.allIn;
   }
-  const situation = forcedAllIn ? 'A player is already all-in from forced posts' : deadPosition
-    ? `${deadPosition}, which changes the preflop setup for the available charts`
+  const situation = forcedAllIn ? 'A player is already all-in from forced posts'
     : describe({ ...c, openTo: chartOpen, threeBetTo: chartThreeBet }, heroPosition, villainPosition);
   return { spot, heroPosition, depth: chartDepth, situation };
 }
