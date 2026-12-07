@@ -75,6 +75,7 @@ export function createApp(store: Store, distDir = join(root, 'dist')) {
           return store.deleteHand(id) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'Hand not found' });
         }
         if (resource === 'tournament-bankroll' && !id && method === 'GET') return send(res, 200, store.getTournamentBankroll());
+        if (resource === 'tournament-stats' && !id && method === 'GET') return send(res, 200, store.tournamentStats());
         if (resource === 'tournament-bankroll' && !id && method === 'PUT') {
           const settings = await readJson(req);
           if (!isTournamentBankrollSettings(settings)) return send(res, 400, { error: 'Enter a valid opening balance and buy-in target.' });

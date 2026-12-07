@@ -37,6 +37,7 @@ import {
   type Tournament, type TournamentConfig, type TournamentProfiles, type TournamentSummary, type TournamentView,
 } from '../src/engine/tournament.ts';
 import type { TournamentBankrollSettings } from '../src/engine/tournamentBankroll.ts';
+import { eventStats, type EventStats } from '../src/engine/tournamentStats.ts';
 import { exportTournamentHandsForReview } from '../src/engine/handExport.ts';
 import { reviewTournamentHands, type TournamentHandSelection, type TournamentReviewHand } from '../src/engine/tournamentReview.ts';
 import { defaultProfiles, STUDY_CHART_DEFAULTS, type OpponentProfile, type ProfileRevision } from '../src/engine/opponents.ts';
@@ -382,6 +383,18 @@ export class Store {
   listTournaments(): TournamentSummary[] {
     const rows = this.db.prepare('SELECT data FROM tournaments ORDER BY updated_at DESC, rowid DESC').all() as { data: string }[];
     return rows.map((row) => tournamentSummary(JSON.parse(row.data) as Tournament));
+  }
+
+  /** Per-event results and decision agreement, from each event and the player's own hands in it. */
+  tournamentStats(): EventStats[] {
+    const hands = this.db.prepare(`SELECT json_extract(data, '$.origin.start.tournamentId') AS tournamentId, json_extract(data, '$.heroSeat') AS heroSeat,
+      json_extract(data, '$.actions') AS actions, json_extract(data, '$.decisionReviews') AS reviews FROM hands
+      WHERE deleted_at IS NULL AND json_extract(data, '$.origin.kind') = 'simulated' AND json_extract(data, '$.origin.start.kind') = 'tournament'`)
+      .all() as { tournamentId: string; heroSeat: number; actions: string; reviews: string | null }[];
+    return eventStats(this.listTournaments(), hands.map((row) => ({
+      tournamentId: row.tournamentId, heroSeat: row.heroSeat, actions: JSON.parse(row.actions),
+      ...(row.reviews ? { decisionReviews: JSON.parse(row.reviews) } : {}),
+    })));
   }
 
   getTournamentBankroll(): TournamentBankrollSettings {
